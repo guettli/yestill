@@ -1,9 +1,9 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+  # publish-image.yml calls this on main before it builds the image.
+  workflow_call:
 
 permissions:
   contents: read

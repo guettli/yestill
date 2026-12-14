@@ -1,0 +1,81 @@
+name: Publish Image
+
+# Builds the yestill server image and pushes it to ghcr.io/guettli/yestill.
+# guettli/gitops deploys it to the k3s cluster on the vps host.
+#
+# Tags:
+#   v<YYYY.MM.DD.HHMMSS>  commit time in UTC (main only). Sortable, so Renovate
+#                         in guettli/gitops opens and auto-merges the bump PR.
+#   <commit sha>          traceability only.
+
+on:
+  push:
+    branches: [main]
+  # Pull requests build and smoke-test the image but push nothing.
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: publish-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    # Tests must pass before an image is built: gitops auto-deploys every v… tag.
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Build & push image
+    needs: ci
+    if: always() && (needs.ci.result == 'success' || needs.ci.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/guettli/yestill
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version tag
+        # Only for main: gitops auto-deploys the highest v… tag.
+        if: github.ref == 'refs/heads/main'
+        run: |
+          version="v$(TZ=UTC git show -s --format=%cd --date=format-local:%Y.%m.%d.%H%M%S HEAD)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "$version"
+
+      - name: Build image
+        run: |
+          docker build \
+            --platform linux/amd64 \
+            --provenance=false --sbom=false \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:$GITHUB_SHA" \
+            ${VERSION:+-t "$IMAGE:$VERSION"} \
+            .
+
+      - name: Smoke test the image
+        # Run it like the Deployment does (read-only root, /data volume) before anything is pushed.
+        run: |
+          docker volume create yestill-smoke
+          docker run -d --name yestill-smoke --read-only --tmpfs /tmp -p 8080:8080 \
+            -v yestill-smoke:/data -e FAKE_AI=1 -e RP_ORIGIN=http://127.0.0.1:8080 -e RP_ID=127.0.0.1 \
+            "$IMAGE:$GITHUB_SHA"
+          for _ in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8080/healthz && break; sleep 1; done
+          curl -sf http://127.0.0.1:8080/ | grep -q "<title>"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/me)" = 401
+          docker logs yestill-smoke
+          docker rm -f yestill-smoke
+
+      - name: Push image
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          if [ -n "${VERSION:-}" ]; then
+            docker push "$IMAGE:$VERSION"
+          fi
