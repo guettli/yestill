@@ -167,7 +167,10 @@ Schreib auf Deutsch:
 Sprich sehr deutlich, mit klarer Betonung der wichtigen Wörter. Zeig Gefühle in der Stimme.`,
 		NotHeard: "Ich habe dich leider nicht gehört. Sag es nochmal!",
 		Cues: map[string]string{
-			"error":   "Oh, das hat nicht geklappt. Wir versuchen es gleich nochmal.",
+			"retry":   "Moment, ich versuche es nochmal.",
+			"giveup":  "Das Internet ist gerade weg. Drück gleich auf den Brief.",
+			"again":   "Sag es bitte nochmal!",
+			"error":   "Oh, das hat nicht geklappt.",
 			"offline": "Kurz warten. Das Internet ist gerade weg.",
 		},
 		RefusalFallback: "Lass uns über etwas anderes reden. Was hast du heute gespielt?",

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -938,5 +939,63 @@ func TestCuesAreSpokenInTheAppVoice(t *testing.T) {
 	}
 	if cues["error"].Audio == "" || cues["offline"].Audio == "" {
 		t.Fatalf("cues: %s", rec.Body)
+	}
+}
+
+type blockingChat struct {
+	started chan struct{}
+	calls   *atomic.Int32
+}
+
+func (b blockingChat) Chat(ctx context.Context, req chatRequest, onText func(string)) (string, bool, error) {
+	if b.calls.Add(1) == 1 {
+		b.started <- struct{}{}
+		<-ctx.Done() // the first try hangs until it is cancelled
+		return "", false, ctx.Err()
+	}
+	onText("Hallo!")
+	return "Hallo!", false, nil
+}
+
+func TestOverlappingResendCancelsTheFirstTry(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	started := make(chan struct{}, 1)
+	a.talk = newTalker(a.cfg, f, f, blockingChat{started: started, calls: &atomic.Int32{}})
+	u, c := newUser(t, a, "kid")
+	req := func() *http.Request {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		fw, _ := mw.CreateFormFile("audio", "turn.webm")
+		_, _ = fw.Write([]byte("x"))
+		_ = mw.WriteField("turn_id", "same")
+		_ = mw.Close()
+		r := httptest.NewRequest(http.MethodPost, "/api/turn", &body)
+		r.Header.Set("Content-Type", mw.FormDataContentType())
+		return r
+	}
+	first := make(chan struct{})
+	go func() {
+		do(t, a.routes(), req(), c)
+		close(first)
+	}()
+	<-started // the first try is waiting for the model
+	rec := do(t, a.routes(), req(), c)
+	<-first
+	if !strings.Contains(rec.Body.String(), "Hallo!") {
+		t.Fatalf("resend: %s", rec.Body)
+	}
+	n := 0
+	lines, _ := a.db.transcript(u.ID, 10)
+	for _, l := range lines {
+		if l.Role == "user" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("child utterance stored %d times: %+v", n, lines)
+	}
+	if h := a.talk.history(u.ID); len(h) != 1 || h[0].Assistant != "Hallo!" {
+		t.Fatalf("history: %+v", h)
 	}
 }

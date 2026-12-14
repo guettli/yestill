@@ -298,7 +298,13 @@ let gotEvent = false;
 
 // ---- short spoken cues in the app's own voice, loaded once so they also work offline
 const cues = {};
-const cueFallback = { error: "Oh, das hat nicht geklappt.", offline: "Kurz warten. Das Internet ist gerade weg." };
+const cueFallback = {
+  retry: "Moment, ich versuche es nochmal.",
+  giveup: "Das Internet ist gerade weg. Drück gleich auf den Brief.",
+  again: "Sag es bitte nochmal!",
+  error: "Oh, das hat nicht geklappt.",
+  offline: "Kurz warten. Das Internet ist gerade weg.",
+};
 async function loadCues() {
   try {
     const data = await api("/api/cues");
@@ -315,13 +321,15 @@ async function playCue(name) {
   }
 }
 
-// ---- offline: the mic waits instead of recording into nothing
+// ---- offline: a hint, and a waiting recording is sent as soon as the connection is back.
+// The mic stays usable (navigator.onLine is not always right); a real failure decides.
 function updateOnline() {
   const off = !navigator.onLine;
-  mic.disabled = off;
   document.body.classList.toggle("offline", off);
   if (off && state === "idle") statusEl.textContent = "📶 Kein Internet. Kurz warten …";
-  if (!off && state === "idle" && statusEl.textContent.startsWith("📶")) statusEl.textContent = "Du bist dran!";
+  if (off || state !== "idle") return;
+  if (statusEl.textContent.startsWith("📶")) statusEl.textContent = "Du bist dran!";
+  if (lastFailedTurn) $("resend").click();
 }
 window.addEventListener("online", updateOnline);
 window.addEventListener("offline", updateOnline);
@@ -436,13 +444,18 @@ async function sendTurn(fd) {
   if (!fd.has("turn_id")) fd.append("turn_id", newTurnId());
   setState("thinking", "Ich denke nach …");
 
+  // One control object per turn, so "Neues Gespräch" or an interruption also reaches the
+  // waiting time between the two tries.
+  const ctl = turnAbort = { reset: false, interrupted: false, ac: null, abort() { if (this.ac) this.ac.abort(); } };
   let result;
   for (let attempt = 1; attempt <= 2; attempt++) {
-    result = await attemptTurn(fd);
+    result = await attemptTurn(fd, ctl);
     if (result !== "retry") break;
     if (attempt === 1) {
       setState("thinking", "Einen Moment …");
+      playCue("retry");
       await sleep(1500);
+      if (ctl.reset || ctl.interrupted) { result = "aborted"; break; }
     }
   }
   if (result === "aborted") return;
@@ -453,7 +466,7 @@ async function sendTurn(fd) {
     setState("idle", "Kurz warten … dann hier drücken:");
     lastFailedTurn = fd;
     $("resend").hidden = false;
-    playCue(navigator.onLine ? "error" : "offline");
+    playCue("giveup");
     return;
   }
   await playChain;
@@ -472,9 +485,11 @@ function newTurnId() {
 
 // attemptTurn returns "ok", "failed" (the server answered with an error), "retry" (nothing came
 // back: network, timeout or server error) or "aborted" (reset or interrupted by the child).
-async function attemptTurn(fd) {
-  const ac = turnAbort = new AbortController();
-  const timer = setTimeout(() => { ac.timedOut = true; ac.abort(); }, 60000);
+async function attemptTurn(fd, ctl) {
+  const ac = ctl.ac = new AbortController();
+  // Give up on this try if nothing came back within 25 s; a running answer may take longer.
+  const firstEvent = setTimeout(() => { if (!gotEvent) ac.abort(); }, 25000);
+  const timer = setTimeout(() => ac.abort(), 90000);
   collecting = [];
   played = 0;
   gotEvent = false;
@@ -488,21 +503,22 @@ async function attemptTurn(fd) {
       setChoicesEnabled(true);
       const limit = res.status === 429 && data.error;
       setState("idle", limit ? data.error : "Da ist etwas schiefgegangen.");
-      if (limit) speakLocal(data.error); else playCue("error");
+      if (limit) speakLocal(data.error); else playCue("again");
       return "failed";
     }
     return (await readEvents(res)) ? "failed" : "ok";
   } catch (e) {
-    if (e.name === "AbortError" && (ac.reset || ac.interrupted)) {
+    if (e.name === "AbortError" && (ctl.reset || ctl.interrupted)) {
       keepReply(); // what was heard so far can still be replayed
       return "aborted";
     }
     console.error(e);
     // Never send again once the answer has started: the child already heard part of it.
     if (!gotEvent) return "retry";
-    playCue("error");
+    playChain.then(() => playCue("error")); // after what was already said
     return "failed";
   } finally {
+    clearTimeout(firstEvent);
     clearTimeout(timer);
   }
 }
@@ -537,7 +553,7 @@ async function readEvents(res) {
       if (ev.type === "error") {
         failed = true;
         statusEl.textContent = ev.text;
-        playCue("error");
+        playChain.then(() => playCue("again"));
       }
     }
   }
