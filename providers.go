@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -183,6 +184,24 @@ func (c *claudeChat) Chat(ctx context.Context, req chatRequest, onText func(stri
 		return "", false, err
 	}
 	return full.String(), msg.StopReason == anthropic.StopReasonRefusal, nil
+}
+
+// ---- unconfiguredAI is used when API keys are missing.
+
+type unconfiguredAI struct{}
+
+var errNotConfigured = errors.New("AI API keys are not configured")
+
+func (unconfiguredAI) Transcribe(context.Context, []byte, string, *locale, string) (string, error) {
+	return "", errNotConfigured
+}
+
+func (unconfiguredAI) Synthesize(context.Context, string, *locale) ([]byte, string, error) {
+	return nil, "", errNotConfigured
+}
+
+func (unconfiguredAI) Chat(context.Context, chatRequest, func(string)) (string, bool, error) {
+	return "", false, errNotConfigured
 }
 
 // ---- Fakes for development and tests (FAKE_AI=1)
