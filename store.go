@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -46,6 +47,11 @@ CREATE INDEX IF NOT EXISTS transcript_user_ts ON transcript(user_id, ts);
 // migrations run once each, tracked by PRAGMA user_version. Append only.
 var migrations = []string{
 	`ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'de-DE'`,
+	`ALTER TABLE users ADD COLUMN target_words TEXT NOT NULL DEFAULT '';
+	 ALTER TABLE users ADD COLUMN tempo TEXT NOT NULL DEFAULT 'langsam';
+	 ALTER TABLE users ADD COLUMN pause_seconds REAL NOT NULL DEFAULT 2.5;
+	 ALTER TABLE users ADD COLUMN wait_seconds REAL NOT NULL DEFAULT 15;
+	 ALTER TABLE transcript ADD COLUMN latency_ms INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func migrate(db *sql.DB) error {
@@ -78,15 +84,20 @@ type store struct {
 }
 
 type user struct {
-	ID        int64     `json:"id"`
-	Handle    []byte    `json:"-"`
-	Name      string    `json:"name"`
-	Approved  bool      `json:"approved"`
-	IsAdmin   bool      `json:"isAdmin"`
-	Profile   string    `json:"profile"`
-	Lang      string    `json:"lang"`
-	CreatedAt time.Time `json:"createdAt"`
-	creds     []webauthn.Credential
+	ID       int64  `json:"id"`
+	Handle   []byte `json:"-"`
+	Name     string `json:"name"`
+	Approved bool   `json:"approved"`
+	IsAdmin  bool   `json:"isAdmin"`
+	Profile  string `json:"profile"`
+	Lang     string `json:"lang"`
+	// Per-child settings, edited by an admin.
+	TargetWords  string    `json:"targetWords"`  // one word or short phrase per line
+	Tempo        string    `json:"tempo"`        // speaking tempo of the voice, see tempos
+	PauseSeconds float64   `json:"pauseSeconds"` // silence that ends a recording
+	WaitSeconds  float64   `json:"waitSeconds"`  // how long to wait for the child to start
+	CreatedAt    time.Time `json:"createdAt"`
+	creds        []webauthn.Credential
 }
 
 func (u *user) WebAuthnID() []byte                         { return u.Handle }
@@ -162,12 +173,12 @@ func (s *store) updateCredential(userID int64, cred *webauthn.Credential) error 
 	return err
 }
 
-const userCols = `id, handle, name, approved, is_admin, profile, lang, created_at`
+const userCols = `id, handle, name, approved, is_admin, profile, lang, target_words, tempo, pause_seconds, wait_seconds, created_at`
 
 func scanUser(row interface{ Scan(...any) error }) (*user, error) {
 	u := &user{}
 	var created string
-	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &u.Lang, &created); err != nil {
+	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &u.Lang, &u.TargetWords, &u.Tempo, &u.PauseSeconds, &u.WaitSeconds, &created); err != nil {
 		return nil, err
 	}
 	u.CreatedAt, _ = time.Parse(time.RFC3339, created)
@@ -224,13 +235,28 @@ func (s *store) listUsers() ([]*user, error) {
 	return out, rows.Err()
 }
 
-// updateUser changes the given fields; nil means unchanged. Returns sql.ErrNoRows for unknown ids.
-func (s *store) updateUser(id int64, approved, isAdmin *bool, profile *string) error {
+// userUpdate holds the fields an admin may change; nil means unchanged.
+type userUpdate struct {
+	Approved     *bool    `json:"approved"`
+	IsAdmin      *bool    `json:"isAdmin"`
+	Profile      *string  `json:"profile"`
+	TargetWords  *string  `json:"targetWords"`
+	Tempo        *string  `json:"tempo"`
+	PauseSeconds *float64 `json:"pauseSeconds"`
+	WaitSeconds  *float64 `json:"waitSeconds"`
+}
+
+// updateUser applies upd. Returns sql.ErrNoRows for unknown ids.
+func (s *store) updateUser(id int64, upd userUpdate) error {
 	res, err := s.db.Exec(`UPDATE users SET
-		approved = COALESCE(?, approved),
-		is_admin = COALESCE(?, is_admin),
-		profile  = COALESCE(?, profile)
-		WHERE id = ?`, approved, isAdmin, profile, id)
+		approved      = COALESCE(?, approved),
+		is_admin      = COALESCE(?, is_admin),
+		profile       = COALESCE(?, profile),
+		target_words  = COALESCE(?, target_words),
+		tempo         = COALESCE(?, tempo),
+		pause_seconds = COALESCE(?, pause_seconds),
+		wait_seconds  = COALESCE(?, wait_seconds)
+		WHERE id = ?`, upd.Approved, upd.IsAdmin, upd.Profile, upd.TargetWords, upd.Tempo, upd.PauseSeconds, upd.WaitSeconds, id)
 	if err != nil {
 		return err
 	}
@@ -284,20 +310,45 @@ func (s *store) deleteSession(token string) error {
 	return err
 }
 
-func (s *store) addTranscript(userID int64, role, text string) error {
-	_, err := s.db.Exec(`INSERT INTO transcript(user_id, ts, role, text) VALUES (?, ?, ?, ?)`, userID, now(), role, text)
+func (s *store) addTranscript(userID int64, role, text string, latency time.Duration) error {
+	_, err := s.db.Exec(`INSERT INTO transcript(user_id, ts, role, text, latency_ms) VALUES (?, ?, ?, ?, ?)`,
+		userID, now(), role, text, latency.Milliseconds())
 	return err
 }
 
+// recentUtteranceLength returns the mean number of words in the child's last n utterances
+// (0 if there are none). It is the "mean length of utterance" speech therapists use.
+func (s *store) recentUtteranceLength(userID int64, n int) (float64, error) {
+	rows, err := s.db.Query(`SELECT text FROM transcript WHERE user_id = ? AND role = 'user' ORDER BY id DESC LIMIT ?`, userID, n)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	words, count := 0, 0
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return 0, err
+		}
+		words += len(strings.Fields(t))
+		count++
+	}
+	if count == 0 {
+		return 0, rows.Err()
+	}
+	return float64(words) / float64(count), rows.Err()
+}
+
 type transcriptLine struct {
-	TS   string `json:"ts"`
-	Role string `json:"role"`
-	Text string `json:"text"`
+	TS        string `json:"ts"`
+	Role      string `json:"role"`
+	Text      string `json:"text"`
+	LatencyMS int64  `json:"latencyMs,omitempty"`
 }
 
 func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
-	rows, err := s.db.Query(`SELECT ts, role, text FROM (
-		SELECT id, ts, role, text FROM transcript WHERE user_id = ? ORDER BY id DESC LIMIT ?
+	rows, err := s.db.Query(`SELECT ts, role, text, latency_ms FROM (
+		SELECT id, ts, role, text, latency_ms FROM transcript WHERE user_id = ? ORDER BY id DESC LIMIT ?
 	) ORDER BY id`, userID, limit)
 	if err != nil {
 		return nil, err
@@ -306,7 +357,7 @@ func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
 	out := []transcriptLine{}
 	for rows.Next() {
 		var l transcriptLine
-		if err := rows.Scan(&l.TS, &l.Role, &l.Text); err != nil {
+		if err := rows.Scan(&l.TS, &l.Role, &l.Text, &l.LatencyMS); err != nil {
 			return nil, err
 		}
 		out = append(out, l)

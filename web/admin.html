@@ -48,8 +48,23 @@ function card(u) {
       <button data-act="transcript">Gespräche anzeigen</button>
     </div>
     <label class="muted">Profil (was die KI über das Kind weiß)</label>
-    <textarea rows="6" placeholder="${esc(profileHint)}">${esc(u.profile || "")}</textarea>
-    <div class="row" style="margin-top:8px"><button class="primary" data-act="save">Profil speichern</button><span class="muted saved"></span></div>
+    <textarea rows="6" name="profile" placeholder="${esc(profileHint)}">${esc(u.profile || "")}</textarea>
+    <label class="muted">Zielwörter (eins pro Zeile, z. B. von der Logopädin). Die KI benutzt sie oft und deutlich, ohne Nachsprechen zu verlangen.</label>
+    <textarea rows="4" name="targetWords" placeholder="Ball&#10;Banane&#10;Schuhe anziehen">${esc(u.targetWords || "")}</textarea>
+    <div class="row" style="margin-top:8px">
+      <label class="muted">Sprechtempo
+        <select name="tempo">
+          ${["normal", "langsam", "sehr langsam"].map((t) => `<option ${t === u.tempo ? "selected" : ""}>${t}</option>`).join("")}
+        </select>
+      </label>
+      <label class="muted">Pause bis Ende der Aufnahme (s)
+        <input name="pauseSeconds" type="number" min="0.5" max="8" step="0.5" value="${u.pauseSeconds}" style="width:90px">
+      </label>
+      <label class="muted">Wartezeit bis zum ersten Wort (s)
+        <input name="waitSeconds" type="number" min="3" max="60" step="1" value="${u.waitSeconds}" style="width:90px">
+      </label>
+    </div>
+    <div class="row" style="margin-top:8px"><button class="primary" data-act="save">Speichern</button><span class="muted saved"></span></div>
     <div class="transcript"></div>`;
   const q = (s) => d.querySelector(s);
   const act = async (body) => {
@@ -59,7 +74,13 @@ function card(u) {
   q('[data-act=admin]').onclick = () => act({ isAdmin: !u.isAdmin });
   q('[data-act=save]').onclick = async () => {
     try {
-      await api(`/api/admin/users/${u.id}`, { profile: q("textarea").value });
+      await api(`/api/admin/users/${u.id}`, {
+        profile: q("[name=profile]").value,
+        targetWords: q("[name=targetWords]").value,
+        tempo: q("[name=tempo]").value,
+        pauseSeconds: parseFloat(q("[name=pauseSeconds]").value),
+        waitSeconds: parseFloat(q("[name=waitSeconds]").value),
+      });
       q(".saved").textContent = "gespeichert";
     } catch (e) { $("err").textContent = e.message; }
   };
@@ -72,7 +93,7 @@ function card(u) {
       const b = document.createElement("div");
       b.className = "bubble " + l.role;
       b.title = new Date(l.ts).toLocaleString();
-      b.textContent = l.text;
+      b.textContent = l.text + (l.latencyMs ? `  (${(l.latencyMs / 1000).toFixed(1)} s)` : "");
       t.appendChild(b);
     }
   };

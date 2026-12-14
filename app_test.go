@@ -327,3 +327,90 @@ func TestFirstRegistrationFailsClosedWithoutToken(t *testing.T) {
 		t.Fatalf("no token configured: got %d", rec.Code)
 	}
 }
+
+func TestChildContextHasProfileTargetsAndLevel(t *testing.T) {
+	loc := localeFor("de-DE")
+	u := &user{Profile: "Hund: Bello", TargetWords: "Ball\n\n  Banane \n"}
+	got := strings.Join(childContext(loc, u, 1.6), "\n---\n")
+	for _, want := range []string{"Hund: Bello", "- Ball\n- Banane", "1.6 Wörter", "3 bis 4 Wörter"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if got := childContext(loc, &user{}, 0); len(got) != 1 || got[0] != loc.LevelUnknown {
+		t.Fatalf("empty child: %q", got)
+	}
+}
+
+func TestLevelInstructionBounds(t *testing.T) {
+	loc := localeFor("de-DE")
+	for mlu, want := range map[float64]string{0.4: "2 bis 3", 1: "2 bis 3", 2.4: "3 bis 4", 7: "8 bis 8", 12: "8 bis 8"} {
+		if got := loc.levelInstruction(mlu); !strings.Contains(got, want) {
+			t.Errorf("mlu %v: %q, want %q", mlu, got, want)
+		}
+	}
+}
+
+func TestRecentUtteranceLength(t *testing.T) {
+	a := testApp(t)
+	u, _ := newUser(t, a, "kid")
+	if mlu, err := a.db.recentUtteranceLength(u.ID, 20); err != nil || mlu != 0 {
+		t.Fatalf("empty: %v %v", mlu, err)
+	}
+	for _, s := range []string{"Hund", "Ball rot", "Mama Auto fahren"} {
+		if err := a.db.addTranscript(u.ID, "user", s, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = a.db.addTranscript(u.ID, "assistant", "eins zwei drei vier fünf", 0)
+	if mlu, _ := a.db.recentUtteranceLength(u.ID, 20); mlu != 2 {
+		t.Fatalf("mlu %v", mlu)
+	}
+}
+
+func TestAdminUpdatesChildSettings(t *testing.T) {
+	a := testApp(t)
+	h := a.routes()
+	_, adminCookie := newUser(t, a, "papa")
+	newUser(t, a, "kid")
+	body := `{"targetWords":"Ball\nBanane","tempo":"sehr langsam","pauseSeconds":3.5,"waitSeconds":20}`
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/users/2", strings.NewReader(body))
+	if rec := do(t, h, req, adminCookie); rec.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body)
+	}
+	kid, err := a.db.userByID(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kid.TargetWords != "Ball\nBanane" || kid.Tempo != "sehr langsam" || kid.PauseSeconds != 3.5 || kid.WaitSeconds != 20 {
+		t.Fatalf("settings: %+v", kid)
+	}
+	for _, bad := range []string{`{"tempo":"rasend"}`, `{"pauseSeconds":0.1}`, `{"waitSeconds":100}`} {
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/users/2", strings.NewReader(bad))
+		if rec := do(t, h, req, adminCookie); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: got %d", bad, rec.Code)
+		}
+	}
+}
+
+func TestDefaultsForNewUsers(t *testing.T) {
+	a := testApp(t)
+	u, _ := newUser(t, a, "kid")
+	got, err := a.db.userByID(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Tempo != "langsam" || got.PauseSeconds != 2.5 || got.WaitSeconds != 15 || got.Lang != "de-DE" {
+		t.Fatalf("defaults: %+v", got)
+	}
+}
+
+func TestLatencyIsStored(t *testing.T) {
+	a := testApp(t)
+	u, c := newUser(t, a, "kid")
+	do(t, a.routes(), turnRequest(t, []byte("x")), c)
+	lines, _ := a.db.transcript(u.ID, 10)
+	if len(lines) != 2 || lines[1].LatencyMS <= 0 {
+		t.Fatalf("latency not stored: %+v", lines)
+	}
+}

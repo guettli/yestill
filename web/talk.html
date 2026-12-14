@@ -24,17 +24,12 @@
     <p>
       <label class="muted"><input type="checkbox" id="showText" style="width:auto" checked> Text anzeigen</label>
     </p>
-    <p>
-      <label class="muted">
-        Pause bis Ende der Aufnahme:
-        <input type="range" id="silence" min="1" max="5" step="0.5" value="2.5" style="width:140px">
-        <span id="silenceVal"></span> s
-      </label>
-    </p>
+    <p class="muted">Pause, Wartezeit, Sprechtempo und Zielwörter stellt ein Admin im Admin-Bereich ein.</p>
   </div>
 
   <div class="talk">
     <button id="mic" aria-label="Sprechen">🎤</button>
+    <button id="replay" class="replay" aria-label="Nochmal hören" hidden>🔁</button>
     <div id="status">Drück auf den Knopf und erzähl mir was!</div>
     <div id="log"></div>
   </div>
@@ -49,10 +44,7 @@ const store = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
-$("silence").value = store.get("silence", "2.5");
 $("showText").checked = store.get("showText", "1") === "1";
-const updSilence = () => { $("silenceVal").textContent = $("silence").value; store.set("silence", $("silence").value); };
-$("silence").oninput = updSilence; updSilence();
 const updText = () => { logEl.hidden = !$("showText").checked; store.set("showText", $("showText").checked ? "1" : "0"); };
 $("showText").onchange = updText; updText();
 
@@ -104,7 +96,12 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && ctx && ctx.state !== "running") ctx.resume().catch(() => {});
 });
 
+// Settings from the admin (per child); defaults until /api/me answers.
+const settings = { pauseSeconds: 2.5, waitSeconds: 15 };
+
 let playChain = Promise.resolve();
+let lastReply = [];      // decoded buffers of the last answer, for 🔁
+let collecting = null;   // buffers of the answer currently arriving
 let currentSource = null;
 let playGeneration = 0;
 function enqueueAudio(b64) {
@@ -113,18 +110,34 @@ function enqueueAudio(b64) {
     if (gen !== playGeneration) return;
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const buf = await audioCtx().decodeAudioData(bytes.buffer);
+    if (collecting) collecting.push(buf);
     if (gen !== playGeneration) return;
-    await new Promise((resolve) => {
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(ctx.destination);
-      src.onended = resolve;
-      currentSource = src;
-      src.start();
-    });
+    await playBuffer(buf);
     currentSource = null;
   }).catch((e) => console.error(e));
   return playChain;
+}
+function playBuffer(buf) {
+  return new Promise((resolve) => {
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.onended = resolve;
+    currentSource = src;
+    src.start();
+  });
+}
+async function replayLast() {
+  if (!lastReply.length || state !== "idle") return;
+  audioCtx();
+  setState("speaking", "");
+  const gen = playGeneration;
+  for (const buf of lastReply) {
+    if (gen !== playGeneration) break;
+    await playBuffer(buf);
+  }
+  currentSource = null;
+  if (state === "speaking") setState("idle", "Du bist dran!");
 }
 function stopPlayback() {
   playGeneration++;
@@ -202,8 +215,9 @@ function watchSilence() {
       heardSpeech = true;
       quietSince = t;
     }
-    const pause = parseFloat($("silence").value) * 1000;
-    if ((heardSpeech && t - quietSince > pause) || (!heardSpeech && t - quietSince > 10000)) {
+    const pause = settings.pauseSeconds * 1000;
+    // Before the first word, wait long: children often need time to start.
+    if ((heardSpeech && t - quietSince > pause) || (!heardSpeech && t - quietSince > settings.waitSeconds * 1000)) {
       stopListening();
       return;
     }
@@ -223,8 +237,8 @@ let turnAbort = null;
 async function onRecordingStopped() {
   releaseMic();
   if (!heardSpeech) {
-    setState("idle", "Ich habe nichts gehört. Drück nochmal und sag was!");
-    speakLocal("Ich habe nichts gehört. Sag mal was!");
+    // No spoken demand: just go back quietly.
+    setState("idle", "Drück auf den Knopf, wenn du was sagen willst.");
     return;
   }
   setState("thinking", "Ich denke nach …");
@@ -234,11 +248,12 @@ async function onRecordingStopped() {
   const fd = new FormData();
   fd.append("audio", blob, "turn." + ext);
 
-  turnAbort = new AbortController();
-  const timer = setTimeout(() => turnAbort.abort(), 60000);
+  const ac = turnAbort = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 60000);
   let failed = false;
+  collecting = [];
   try {
-    const res = await fetch("/api/turn", { method: "POST", body: fd, signal: turnAbort.signal });
+    const res = await fetch("/api/turn", { method: "POST", body: fd, signal: ac.signal });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) { location.href = "/"; return; }
@@ -249,7 +264,7 @@ async function onRecordingStopped() {
     }
     failed = await readEvents(res);
   } catch (e) {
-    if (e.name === "AbortError" && turnAbort.reset) return;
+    if (e.name === "AbortError" && (ac.reset || ac.interrupted)) return;
     console.error(e);
     setState("idle", "Keine Verbindung. Nochmal versuchen?");
     speakLocal("Oh, das hat nicht geklappt. Nochmal!");
@@ -258,6 +273,9 @@ async function onRecordingStopped() {
     clearTimeout(timer);
   }
   await playChain;
+  if (collecting && collecting.length) { lastReply = collecting; $("replay").hidden = false; }
+  collecting = null;
+  if (state !== "speaking" && state !== "thinking") return; // interrupted by the child
   if (failed) { setState("idle"); return; }
   setState("idle", "Du bist dran!");
 }
@@ -298,7 +316,16 @@ async function readEvents(res) {
 mic.onclick = () => {
   if (state === "idle") { startListening(); return; }
   if (state === "listening") { stopListening(); return; }
+  // The child may interrupt: stop talking and listen.
+  if (state === "speaking") {
+    if (turnAbort) { turnAbort.interrupted = true; turnAbort.abort(); }
+    stopPlayback();
+    setState("idle");
+    startListening();
+    return;
+  }
 };
+$("replay").onclick = replayLast;
 
 $("restart").onclick = async () => {
   if (turnAbort) { turnAbort.reset = true; turnAbort.abort(); }
@@ -316,6 +343,8 @@ $("restart").onclick = async () => {
     const me = await api("/api/me");
     if (!me.approved) { location.href = "/"; return; }
     $("who").textContent = me.name;
+    if (me.pauseSeconds) settings.pauseSeconds = me.pauseSeconds;
+    if (me.waitSeconds) settings.waitSeconds = me.waitSeconds;
     $("adminLink").hidden = !me.isAdmin;
   } catch { location.href = "/"; }
 })();
