@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"sync"
@@ -114,12 +115,14 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, 15<<20)
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
+	// The body is capped above, so keep everything in memory (no temp files on a read-only root).
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
 		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			httpError(w, "audio too large", http.StatusRequestEntityTooLarge)
+		if errors.As(err, &tooBig) || errors.Is(err, multipart.ErrMessageTooLarge) {
+			httpError(w, "request too large", http.StatusRequestEntityTooLarge)
 			return
 		}
+		log.Printf("turn form: %v", err)
 		httpError(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -128,6 +131,9 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if msg != "" {
 		httpError(w, msg, http.StatusBadRequest)
 		return
+	}
+	if in.newConversation {
+		a.talk.forget(u.ID) // a topic card starts a new conversation
 	}
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
@@ -387,10 +393,11 @@ func (t *talker) lastPicture(userID int64) *picture {
 }
 
 type turnInput struct {
-	audio    []byte
-	filename string
-	shown    string // what the child "said", for the transcript and the bubble
-	model    string // what the model gets as the user message
+	audio           []byte
+	filename        string
+	shown           string // what the child "said", for the transcript and the bubble
+	model           string // what the model gets as the user message
+	newConversation bool
 }
 
 func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
@@ -399,11 +406,11 @@ func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
 		if t == nil {
 			return turnInput{}, "unknown topic"
 		}
-		return turnInput{shown: t.Emoji + " " + t.Label, model: fmt.Sprintf(loc.TopicFormat, t.Label, t.Prompt)}, ""
+		return turnInput{shown: t.Emoji + " " + t.Label, model: fmt.Sprintf(loc.TopicFormat, t.Label, t.Prompt), newConversation: true}, ""
 	}
 	if word := strings.TrimSpace(r.FormValue("tap")); word != "" {
-		if utf8.RuneCountInString(word) > 40 {
-			return turnInput{}, "tap too long"
+		if !validTap(word) {
+			return turnInput{}, "invalid tap"
 		}
 		return turnInput{shown: word, model: fmt.Sprintf(loc.TapFormat, word)}, ""
 	}
@@ -421,4 +428,18 @@ func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
 
 func (a *app) topics(w http.ResponseWriter, r *http.Request, u *user) {
 	writeJSON(w, localeFor(u.Lang).Topics)
+}
+
+// validTap accepts a short word or phrase as shown on a picture: letters, spaces and hyphens,
+// at most 3 words and 40 characters. It keeps app hints in the model input unambiguous.
+func validTap(s string) bool {
+	if utf8.RuneCountInString(s) > 40 || len(strings.Fields(s)) > 3 {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsLetter(r) && r != ' ' && r != '-' {
+			return false
+		}
+	}
+	return true
 }

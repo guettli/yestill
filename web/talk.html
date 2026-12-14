@@ -323,6 +323,8 @@ function showTopics(show) {
       b.querySelector(".topic-label").textContent = t.label;
       b.onclick = () => {
         if (state !== "idle") return;
+        // Play even when the iPad's silent switch is on (Safari 17+).
+        try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
         audioCtx();
         keepAwake();
         stopPlayback();
@@ -334,6 +336,11 @@ function showTopics(show) {
     }
   }
   box.hidden = !show || !topics.length;
+}
+
+// After a failed first turn the cards come back, so the child is not left with only the mic.
+function restoreTopics() {
+  if (!logEl.querySelector(".bubble.assistant")) showTopics(true);
 }
 
 async function sendTurn(fd) {
@@ -351,6 +358,7 @@ async function sendTurn(fd) {
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) { location.href = "/"; return; }
       failed = true;
+      restoreTopics();
       setState("idle", data.error || "Da ist etwas schiefgegangen.");
       speakLocal(data.error || "Oh, da hat etwas nicht geklappt.");
       return;
@@ -362,6 +370,7 @@ async function sendTurn(fd) {
       return;
     }
     console.error(e);
+    restoreTopics();
     setState("idle", "Keine Verbindung. Nochmal versuchen?");
     speakLocal("Oh, das hat nicht geklappt. Nochmal!");
     return;
@@ -371,7 +380,7 @@ async function sendTurn(fd) {
   await playChain;
   keepReply();
   if (state !== "speaking" && state !== "thinking") return; // interrupted by the child
-  if (failed) { setState("idle"); return; }
+  if (failed) { restoreTopics(); setState("idle"); return; }
   setState("idle", "Du bist dran!");
   turnCue();
 }
