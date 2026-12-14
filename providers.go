@@ -192,6 +192,9 @@ type unconfiguredAI struct{}
 
 var errNotConfigured = errors.New("AI API keys are not configured")
 
+// errSummaryImpossible means retrying the same summary will not help.
+var errSummaryImpossible = errors.New("summary impossible")
+
 func (unconfiguredAI) Transcribe(context.Context, []byte, string, *locale, string) (string, error) {
 	return "", errNotConfigured
 }
@@ -280,4 +283,52 @@ func beepWAV(d time.Duration) []byte {
 		w(int16(3000 * math.Sin(2*math.Pi*440*float64(i)/rate)))
 	}
 	return buf.Bytes()
+}
+
+// Summarize asks Claude for a JSON summary (structured output).
+func (c *claudeChat) Summarize(ctx context.Context, system, transcript string) (summary, error) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"memories":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"parent_note": map[string]any{"type": "string"},
+			"new_words":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		},
+		"required":             []string{"memories", "parent_note", "new_words"},
+		"additionalProperties": false,
+	}
+	msg, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
+		Model:     anthropic.Model(c.model),
+		MaxTokens: 4096,
+		System:    []anthropic.TextBlockParam{{Text: system}},
+		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(transcript))},
+		OutputConfig: anthropic.OutputConfigParam{
+			Effort: anthropic.OutputConfigEffortLow,
+			Format: anthropic.JSONOutputFormatParam{Schema: schema},
+		},
+	})
+	if err != nil {
+		return summary{}, err
+	}
+	if msg.StopReason == anthropic.StopReasonRefusal || msg.StopReason == anthropic.StopReasonMaxTokens {
+		return summary{}, fmt.Errorf("%w: stop reason %s", errSummaryImpossible, msg.StopReason)
+	}
+	for _, b := range msg.Content {
+		if t, ok := b.AsAny().(anthropic.TextBlock); ok {
+			var s summary
+			if err := json.Unmarshal([]byte(t.Text), &s); err != nil {
+				return summary{}, fmt.Errorf("%w: json: %v", errSummaryImpossible, err)
+			}
+			return s, nil
+		}
+	}
+	return summary{}, fmt.Errorf("%w: no text block", errSummaryImpossible)
+}
+
+func (f *fakeAI) Summarize(ctx context.Context, system, transcript string) (summary, error) {
+	return summary{
+		Memories:   []string{"Hat von einem Ball erzählt."},
+		ParentNote: "Ihr Kind hat vom Ball erzählt. Fragen Sie heute nach seinem Lieblingsspiel.",
+		NewWords:   []string{"Ball", "Hund"},
+	}, nil
 }

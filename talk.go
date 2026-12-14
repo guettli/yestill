@@ -31,10 +31,11 @@ type conversation struct {
 }
 
 type talker struct {
-	cfg  config
-	stt  transcriber
-	tts  synthesizer
-	chat chatter
+	cfg        config
+	stt        transcriber
+	tts        synthesizer
+	chat       chatter
+	summarizer summarizer
 
 	ttsSlots chan struct{} // limits concurrent TTS requests per process
 
@@ -43,8 +44,9 @@ type talker struct {
 }
 
 func newTalker(cfg config, stt transcriber, tts synthesizer, chat chatter) *talker {
+	sum, _ := chat.(summarizer)
 	return &talker{
-		cfg: cfg, stt: stt, tts: tts, chat: chat,
+		cfg: cfg, stt: stt, tts: tts, chat: chat, summarizer: sum,
 		ttsSlots: make(chan struct{}, 8),
 		convs:    map[int64]*conversation{},
 	}
@@ -180,8 +182,12 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if err != nil {
 		log.Printf("utterance length: %v", err)
 	}
+	mems, err := a.db.memories(u.ID, memoriesInPrompt)
+	if err != nil {
+		log.Printf("memories: %v", err)
+	}
 	req := chatRequest{
-		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu)...),
+		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu, mems, time.Now().In(appLocation))...),
 		History: a.talk.history(u.ID),
 		User:    modelText,
 	}
@@ -237,11 +243,17 @@ func (t *talker) transcribe(ctx context.Context, u *user, loc *locale, audio []b
 	return strings.TrimSpace(text), err
 }
 
-// childContext returns the per-child system prompt blocks: profile, target words and level.
-func childContext(loc *locale, u *user, mlu float64) []string {
-	var out []string
+// childContext returns the per-child system prompt blocks: profile, memories, target words and level.
+func childContext(loc *locale, u *user, mlu float64, mems []memory, today time.Time) []string {
+	out := []string{loc.todayLine(today)}
 	if p := strings.TrimSpace(u.Profile); p != "" {
 		out = append(out, loc.ProfileIntro+p)
+	}
+	if !u.UseMemories {
+		mems = nil
+	}
+	if m := memoryContext(loc, mems, today); m != "" {
+		out = append(out, m)
 	}
 	var words []string
 	for _, w := range strings.Split(u.TargetWords, "\n") {

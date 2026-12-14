@@ -105,6 +105,13 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await tillCard.locator("[data-act=transcript]").click();
   await expect(tillCard.locator(".transcript .bubble.user")).toHaveText("Ich hab einen Dall.");
   await expect(tillCard.locator(".transcript .bubble.tap")).toHaveText("👋 Hallo");
+
+  // About a second after the conversation the summary for the parents appears.
+  await expect(async () => {
+    await tillCard.locator("[data-act=memories]").click();
+    await expect(tillCard.locator(".memories")).toContainText("Lieblingsspiel", { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  await expect(tillCard.locator(".memories")).toContainText("Hat von einem Ball erzählt.");
   await expect(tillCard.locator("[name=targetWords]")).toHaveValue("Ball\nBanane");
   await expect(tillCard.locator("[name=tempo]")).toHaveValue("sehr langsam");
 
