@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
 )
@@ -337,13 +339,13 @@ func TestFirstRegistrationFailsClosedWithoutToken(t *testing.T) {
 func TestChildContextHasProfileTargetsAndLevel(t *testing.T) {
 	loc := localeFor("de-DE")
 	u := &user{Profile: "Hund: Bello", TargetWords: "Ball\n\n  Banane \n"}
-	got := strings.Join(childContext(loc, u, 1.6), "\n---\n")
+	got := strings.Join(childContext(loc, u, 1.6, nil), "\n---\n")
 	for _, want := range []string{"Hund: Bello", "- Ball\n- Banane", "1,6 Wörter", "2 bis 3 Wörter"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if got := childContext(loc, &user{}, 0); len(got) != 1 || got[0] != loc.LevelUnknown {
+	if got := childContext(loc, &user{}, 0, nil); len(got) != 1 || got[0] != loc.LevelUnknown {
 		t.Fatalf("empty child: %q", got)
 	}
 }
@@ -609,3 +611,51 @@ func TestTopicCardStartsNewConversation(t *testing.T) {
 		t.Fatalf("topic must start a new conversation: %+v", hist)
 	}
 }
+
+func TestSummaryCreatesMemoriesAndParentNote(t *testing.T) {
+	a := testApp(t)
+	h := a.routes()
+	_, adminCookie := newUser(t, a, "papa")
+	kid, c := newUser(t, a, "kid")
+	_ = a.db.updateUser(kid.ID, userUpdate{Approved: ptr(true)})
+	kid, _ = a.db.userByID(kid.ID)
+	do(t, h, turnRequest(t, []byte("x")), c)
+	do(t, h, turnRequest(t, []byte("x")), c)
+
+	// Still going on: nothing happens.
+	if err := a.summarizeUser(context.Background(), kid, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if mems, _ := a.db.memories(kid.ID, 10); len(mems) != 0 {
+		t.Fatalf("summarized too early: %+v", mems)
+	}
+	// Quiet: summarize once.
+	for i := 0; i < 2; i++ {
+		if err := a.summarizeUser(context.Background(), kid, time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mems, _ := a.db.memories(kid.ID, 10)
+	sums, _ := a.db.summaries(kid.ID, 10)
+	if len(mems) != 1 || len(sums) != 1 || sums[0].Turns != 2 || sums[0].NewWords != "Ball, Hund" || sums[0].Longest == "" {
+		t.Fatalf("memories %+v summaries %+v", mems, sums)
+	}
+	got := strings.Join(childContext(localeFor("de-DE"), kid, 0, mems), "\n")
+	if !strings.Contains(got, "Hat von einem Ball erzählt.") {
+		t.Fatalf("memory not in prompt: %s", got)
+	}
+
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/users/2/memories", nil), adminCookie)
+	if !strings.Contains(rec.Body.String(), "Lieblingsspiel") {
+		t.Fatalf("admin memories: %s", rec.Body)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/memories/"+strconv.FormatInt(mems[0].ID, 10)+"/delete", nil)
+	if rec := do(t, h, req, adminCookie); rec.Code != http.StatusOK {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	if mems, _ := a.db.memories(kid.ID, 10); len(mems) != 0 {
+		t.Fatalf("not deleted: %+v", mems)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

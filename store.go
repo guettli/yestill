@@ -53,6 +53,24 @@ var migrations = []string{
 	 ALTER TABLE users ADD COLUMN pause_seconds REAL NOT NULL DEFAULT 2.5;
 	 ALTER TABLE users ADD COLUMN wait_seconds REAL NOT NULL DEFAULT 15;
 	 ALTER TABLE transcript ADD COLUMN latency_ms INTEGER NOT NULL DEFAULT 0;`,
+	`CREATE TABLE memories (
+		id      INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		ts      TEXT NOT NULL,
+		text    TEXT NOT NULL
+	 );
+	 CREATE INDEX memories_user ON memories(user_id, id);
+	 CREATE TABLE summaries (
+		id          INTEGER PRIMARY KEY,
+		user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		ts          TEXT NOT NULL,
+		upto_id     INTEGER NOT NULL,
+		parent_note TEXT NOT NULL,
+		new_words   TEXT NOT NULL,
+		turns       INTEGER NOT NULL,
+		longest     TEXT NOT NULL
+	 );
+	 CREATE INDEX summaries_user ON summaries(user_id, id);`,
 }
 
 func migrate(db *sql.DB) error {
@@ -382,4 +400,105 @@ func (s *store) turnsToday(userID int64) (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM transcript WHERE user_id = ? AND role IN ('user', 'tap') AND ts >= ?`, userID, start).Scan(&n)
 	return n, err
+}
+
+type memory struct {
+	ID   int64  `json:"id"`
+	TS   string `json:"ts"`
+	Text string `json:"text"`
+}
+
+type summaryRow struct {
+	TS         string `json:"ts"`
+	ParentNote string `json:"parentNote"`
+	NewWords   string `json:"newWords"`
+	Turns      int    `json:"turns"`
+	Longest    string `json:"longest"`
+}
+
+// unsummarized returns the transcript lines after the last summary and the id of the last line.
+func (s *store) unsummarized(userID int64) ([]transcriptLine, int64, error) {
+	var upto int64
+	if err := s.db.QueryRow(`SELECT COALESCE(MAX(upto_id), 0) FROM summaries WHERE user_id = ?`, userID).Scan(&upto); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.Query(`SELECT id, ts, role, text FROM transcript WHERE user_id = ? AND id > ? ORDER BY id LIMIT 400`, userID, upto)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []transcriptLine
+	var last int64
+	for rows.Next() {
+		var l transcriptLine
+		if err := rows.Scan(&last, &l.TS, &l.Role, &l.Text); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, l)
+	}
+	return out, last, rows.Err()
+}
+
+func (s *store) addSummary(userID, uptoID int64, sum summary, turns int, longest string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	ts := now()
+	for _, m := range sum.Memories {
+		if m = strings.TrimSpace(m); m == "" {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO memories(user_id, ts, text) VALUES (?, ?, ?)`, userID, ts, firstRunes(m, 300)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO summaries(user_id, ts, upto_id, parent_note, new_words, turns, longest) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		userID, ts, uptoID, firstRunes(strings.TrimSpace(sum.ParentNote), 1000), firstRunes(strings.Join(sum.NewWords, ", "), 1000), turns, longest); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// memories returns the newest memories first.
+func (s *store) memories(userID int64, limit int) ([]memory, error) {
+	rows, err := s.db.Query(`SELECT id, ts, text FROM memories WHERE user_id = ? ORDER BY id DESC LIMIT ?`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []memory{}
+	for rows.Next() {
+		var m memory
+		if err := rows.Scan(&m.ID, &m.TS, &m.Text); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// summaries returns the newest summaries with content first.
+func (s *store) summaries(userID int64, limit int) ([]summaryRow, error) {
+	rows, err := s.db.Query(`SELECT ts, parent_note, new_words, turns, longest FROM summaries
+		WHERE user_id = ? AND turns > 0 ORDER BY id DESC LIMIT ?`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []summaryRow{}
+	for rows.Next() {
+		var r summaryRow
+		if err := rows.Scan(&r.TS, &r.ParentNote, &r.NewWords, &r.Turns, &r.Longest); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *store) deleteMemory(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM memories WHERE id = ?`, id)
+	return err
 }

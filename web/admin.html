@@ -46,6 +46,7 @@ function card(u) {
       <button data-act="approve">${u.approved ? "Sperren" : "Freischalten"}</button>
       <button data-act="admin">${u.isAdmin ? "Admin entziehen" : "Zum Admin machen"}</button>
       <button data-act="transcript">Gespräche anzeigen</button>
+      <button data-act="memories">Notizen &amp; Erinnerungen</button>
     </div>
     <label class="muted">Profil (was die KI über das Kind weiß)</label>
     <textarea rows="6" name="profile" placeholder="${esc(profileHint)}">${esc(u.profile || "")}</textarea>
@@ -65,6 +66,7 @@ function card(u) {
       </label>
     </div>
     <div class="row" style="margin-top:8px"><button class="primary" data-act="save">Speichern</button><span class="muted saved"></span></div>
+    <div class="memories"></div>
     <div class="transcript"></div>`;
   const q = (s) => d.querySelector(s);
   const act = async (body) => {
@@ -84,6 +86,7 @@ function card(u) {
       q(".saved").textContent = "gespeichert";
     } catch (e) { $("err").textContent = e.message; }
   };
+  q('[data-act=memories]').onclick = () => showMemories(u, q(".memories"));
   q('[data-act=transcript]').onclick = async () => {
     let lines;
     try { lines = await api(`/api/admin/users/${u.id}/transcript`); } catch (e) { $("err").textContent = e.message; return; }
@@ -98,6 +101,37 @@ function card(u) {
     }
   };
   return d;
+}
+async function showMemories(u, box) {
+  let data;
+  try { data = await api(`/api/admin/users/${u.id}/memories`); } catch (e) { $("err").textContent = e.message; return; }
+  const day = (ts) => new Date(ts).toLocaleDateString();
+  box.innerHTML = "";
+  const h = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+  box.appendChild(h("h3", "Für die Eltern"));
+  if (!data.summaries.length) box.appendChild(h("p", "Noch keine Zusammenfassung. Sie entsteht etwa 10 Minuten nach einem Gespräch.", "muted"));
+  for (const s of data.summaries) {
+    const d = document.createElement("div");
+    d.className = "card";
+    d.appendChild(h("div", `${day(s.ts)} · ${s.turns} Äußerungen`, "muted"));
+    d.appendChild(h("p", s.parentNote));
+    if (s.newWords) d.appendChild(h("p", "Wörter: " + s.newWords, "muted"));
+    if (s.longest) d.appendChild(h("p", "Längste Äußerung (laut Spracherkennung): „" + s.longest + "“", "muted"));
+    box.appendChild(d);
+  }
+  box.appendChild(h("h3", "Erinnerungen (die KI greift sie manchmal auf)"));
+  if (!data.memories.length) box.appendChild(h("p", "Noch keine.", "muted"));
+  for (const m of data.memories) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.appendChild(h("span", `${day(m.ts)}: ${m.text}`));
+    const del = h("button", "Löschen");
+    del.onclick = async () => {
+      try { await api(`/api/admin/memories/${m.id}/delete`, {}); showMemories(u, box); } catch (e) { $("err").textContent = e.message; }
+    };
+    row.appendChild(del);
+    box.appendChild(row);
+  }
 }
 load();
 </script>

@@ -16,6 +16,8 @@ type locale struct {
 	LevelUnknown      string
 	LevelFormat       string // mean utterance length, min words, max words
 	Tempos            map[string]string
+	MemoriesIntro     string
+	SummaryPrompt     string
 	Topics            []topic
 	TopicFormat       string // label, topic prompt
 	TapFormat         string // tapped word
@@ -86,6 +88,18 @@ wieder, auch mit Aussprachefehlern, und kann sich irren.`,
 			"langsam":      "Sprich etwas langsamer als normal, mit kleinen Pausen zwischen den Sätzen.",
 			"sehr langsam": "Sprich langsam und gedehnt, mit natürlicher, deutlicher Satzmelodie und Betonung auf den wichtigen Wörtern.",
 		},
+		MemoriesIntro: "Erinnerungen an frühere Gespräche. Greif manchmal eine davon auf, wenn es passt, " +
+			"aber nicht in jeder Antwort, und nie als Prüfungsfrage:\n",
+		SummaryPrompt: `Du bekommst das Protokoll eines Gesprächs zwischen einem Kind mit Down-Syndrom und "Sprechfreund",
+einer KI, mit der das Kind sprechen übt. Die Worte des Kindes kommen aus einer Spracherkennung und können Fehler enthalten.
+
+Schreib auf Deutsch:
+- memories: 0 bis 3 kurze Sätze über Dinge aus dem Leben des Kindes, die es selbst erzählt hat (Erlebnisse, Vorlieben,
+  Menschen, Tiere), die man in einem späteren Gespräch wieder aufgreifen kann. Nur was das Kind wirklich gesagt hat,
+  nichts erfinden, Unsicheres weglassen. Keine Bewertungen der Aussprache.
+- parent_note: 1 bis 3 Sätze für die Eltern: worüber gesprochen wurde, was gut lief, und eine konkrete Idee,
+  worüber sie heute mit dem Kind reden können. Freundlich und ermutigend.
+- new_words: bis zu 15 interessante Wörter (Nomen, Verben, Adjektive), die das Kind selbst gesagt hat, nicht die KI.`,
 		Topics: []topic{
 			{ID: "hallo", Emoji: "👋", Label: "Hallo", Prompt: "Begrüße das Kind mit seinem Namen und sag etwas Fröhliches."},
 			{ID: "heute", Emoji: "☀️", Label: "Heute", Prompt: "Biete zwei Dinge zur Auswahl an, die laut dem, was du über das Kind weißt, heute passiert sein können, als Entweder-oder-Frage. Frag nicht offen, was es gemacht hat."},

@@ -35,6 +35,7 @@ type config struct {
 	ConversationMaxTurns int
 	FakeAI               bool
 	AdminSetupToken      string
+	SummaryIdle          time.Duration // a conversation quiet this long gets summarized
 }
 
 func env(key, def string) string {
@@ -68,6 +69,7 @@ func loadConfig() config {
 		ConversationMaxTurns: envInt("CONVERSATION_MAX_TURNS", 15),
 		FakeAI:               os.Getenv("FAKE_AI") == "1",
 		AdminSetupToken:      os.Getenv("ADMIN_SETUP_TOKEN"),
+		SummaryIdle:          time.Duration(envInt("SUMMARY_IDLE_SECONDS", 600)) * time.Second,
 	}
 }
 
@@ -113,6 +115,7 @@ func main() {
 		log.Println("warning: ADMIN_SETUP_TOKEN is not set; the first (admin) account cannot be registered (allowed only with FAKE_AI=1)")
 	}
 	go a.janitor()
+	go a.summaryLoop()
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           a.routes(),
@@ -169,6 +172,8 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/users", a.requireAdmin(a.adminUsers))
 	mux.HandleFunc("POST /api/admin/users/{id}", a.requireAdmin(a.adminUpdateUser))
 	mux.HandleFunc("GET /api/admin/users/{id}/transcript", a.requireAdmin(a.adminTranscript))
+	mux.HandleFunc("GET /api/admin/users/{id}/memories", a.requireAdmin(a.adminMemories))
+	mux.HandleFunc("POST /api/admin/memories/{id}/delete", a.requireAdmin(a.adminDeleteMemory))
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
 	return securityHeaders(sameOrigin(strings.Split(a.cfg.RPOrigin, ","), mux))
