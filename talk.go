@@ -246,6 +246,9 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 		send(ev)
 	})
+	if in.goodbye {
+		res.Choices = nil // no new question at the end
+	}
 	answer := res.Spoken
 	if err != nil {
 		log.Printf("reply: %v", err)
@@ -287,6 +290,15 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered, ID: turnID})
 	a.talk.setChoices(u.ID, res.Choices)
 	send(turnEvent{Type: "done"})
+	if in.goodbye {
+		// The conversation is over: start the next one fresh and write the parents' note now.
+		a.talk.forget(u.ID)
+		go func() {
+			if err := a.summarizeUser(context.Background(), u, time.Now().Add(time.Second)); err != nil {
+				log.Printf("summary user=%d: %v", u.ID, err)
+			}
+		}()
+	}
 }
 
 // transcribe turns the recording into text. Names from the profile help spelling, but the hint
@@ -529,10 +541,15 @@ type turnInput struct {
 	shown           string // what the child "said", for the transcript and the bubble
 	model           string // what the model gets as the user message
 	newConversation bool
+	goodbye         bool   // the child said goodbye: end the conversation
 	tapped          string // a picture choice the child tapped
 }
 
 func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
+	if r.FormValue("goodbye") == "1" {
+		g := loc.Goodbye
+		return turnInput{shown: g.Emoji + " " + g.Label, model: g.Prompt, goodbye: true}, ""
+	}
 	if id := r.FormValue("topic"); id != "" {
 		t := loc.topic(id)
 		if t == nil {
@@ -777,4 +794,17 @@ func (a *app) cues(w http.ResponseWriter, r *http.Request, u *user) {
 		out[name] = ev
 	}
 	writeJSON(w, out)
+}
+
+// say speaks a single word or short phrase in the child's app voice (pictures on the goodbye strip).
+func (a *app) say(w http.ResponseWriter, r *http.Request, u *user) {
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil || !validTap(strings.TrimSpace(req.Text)) {
+		httpError(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	loc := localeFor(u.Lang)
+	writeJSON(w, a.talk.sayEvent(r.Context(), loc.voice(u.Tempo), strings.TrimSpace(req.Text)))
 }

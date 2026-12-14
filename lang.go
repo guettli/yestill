@@ -26,6 +26,7 @@ type locale struct {
 	Weekdays           [7]string
 	DaysAgo            func(days int) string
 	Topics             []topic
+	Goodbye            topic  // the "Tschüss" button
 	TopicFormat        string // label, topic prompt
 	TapFormat          string // tapped word
 	STTHint            string
@@ -156,6 +157,10 @@ Schreib auf Deutsch:
 			{ID: "spielen", Emoji: "⚽", Label: "Spielen", Prompt: "Wähle ein Spiel oder Spielzeug, das das Kind mag."},
 			{ID: "familie", Emoji: "🏠", Label: "Familie", Prompt: "Nenne nur Menschen oder Tiere, die du aus dem Profil kennst, sonst sprich allgemein über Mama oder Papa. Erfinde keine Namen."},
 		},
+		Goodbye: topic{ID: "tschuess", Emoji: "👋", Label: "Tschüss",
+			Prompt: "[Hinweis der App: Das Kind möchte Tschüss sagen, das Gespräch ist zu Ende. Verabschiede dich herzlich mit seinem Namen. " +
+				"Nenne ein oder zwei schöne Dinge aus diesem Gespräch beim Namen und nimm für das schönste den Bild-Marker. " +
+				"Keine Frage, keine Bilder zur Auswahl, höchstens zwei kurze Sätze.]"},
 		TopicFormat: "[Das Kind hat die Karte „%s“ angetippt und möchte darüber reden. %s Nenne ein konkretes Ding beim Namen " +
 			"und nimm dafür den Bild-Marker. Dann eine Entweder-oder-Frage oder eine kurze Einladung wie „Und du?“. Höchstens zwei kurze Sätze.]",
 		TapFormat: "[Das Kind hat auf das Bild „%s“ getippt.]",

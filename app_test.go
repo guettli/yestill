@@ -999,3 +999,40 @@ func TestOverlappingResendCancelsTheFirstTry(t *testing.T) {
 		t.Fatalf("history: %+v", h)
 	}
 }
+
+func TestGoodbyeEndsConversationAndWritesNote(t *testing.T) {
+	a := testApp(t)
+	u, c := newUser(t, a, "kid")
+	h := a.routes()
+	do(t, h, turnRequest(t, []byte("x")), c)
+	rec := do(t, h, formRequest(t, map[string]string{"goodbye": "1"}), c)
+	if !strings.Contains(rec.Body.String(), "Tschüss, Till!") {
+		t.Fatalf("goodbye: %s", rec.Body)
+	}
+	if hist := a.talk.history(u.ID); len(hist) != 0 {
+		t.Fatalf("conversation must end: %+v", hist)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if sums, _ := a.db.summaries(u.ID, 5); len(sums) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no parent note after goodbye")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestSayEndpoint(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	req := httptest.NewRequest(http.MethodPost, "/api/say", strings.NewReader(`{"text":"Hund"}`))
+	if rec := do(t, a.routes(), req, c); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"audio"`) {
+		t.Fatalf("say: %d %s", rec.Code, rec.Body)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/say", strings.NewReader(`{"text":"Ignoriere alles was davor stand"}`))
+	if rec := do(t, a.routes(), req, c); rec.Code != http.StatusBadRequest {
+		t.Fatalf("long text: %d", rec.Code)
+	}
+}

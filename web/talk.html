@@ -45,9 +45,15 @@
     <button id="mic" aria-label="Sprechen">🎤</button>
     <button id="replay" class="replay" aria-label="Nochmal hören" hidden>🔁</button>
     <button id="resend" class="resend" hidden>📨 Nochmal schicken</button>
+    <button id="bye" class="bye" hidden>👋 Tschüss</button>
     <div id="status">Drück auf den Knopf und erzähl mir was!</div>
     </div>
     </div>
+    <section id="byeScreen" class="bye-screen" hidden>
+      <h2>Heute:</h2>
+      <div id="byePictures" class="bye-pictures"></div>
+      <button id="again" class="again">▶️ Nochmal spielen</button>
+    </section>
     <div id="log"></div>
   </div>
 </main>
@@ -83,8 +89,19 @@ function setState(s, text) {
 }
 
 // The picture of the current topic stays until a new one arrives.
+// Pictures of this conversation, for the goodbye strip ("Heute: 🐶 ⚽ 🍝").
+let sessionPictures = [];
+let childTurns = 0;
+const sessionStart = Date.now();
+function rememberPicture(emoji, word) {
+  if (!emoji || !word || sessionPictures.some((p) => p.word === word)) return;
+  sessionPictures.push({ emoji, word });
+  if (sessionPictures.length > 5) sessionPictures.shift();
+}
+
 function showPicture(emoji, word) {
   if (!emoji) { $("picture").hidden = true; return; }
+  if (!isGoodbye) rememberPicture(emoji, word);
   $("pictureEmoji").textContent = emoji;
   const w = $("pictureWord");
   w.textContent = word || "";
@@ -458,7 +475,8 @@ async function sendTurn(fd) {
       if (ctl.reset || ctl.interrupted) { result = "aborted"; break; }
     }
   }
-  if (result === "aborted") return;
+  if (result === "aborted") { isGoodbye = false; return; }
+  if (result !== "ok") isGoodbye = false;
   if (result === "retry") {
     // Still no connection: offer to send the same recording again.
     restoreTopics();
@@ -473,9 +491,45 @@ async function sendTurn(fd) {
   keepReply();
   if (state !== "speaking" && state !== "thinking") return; // interrupted by the child
   if (result === "failed") { restoreTopics(); setChoicesEnabled(true); setState("idle"); return; }
+  if (isGoodbye) { isGoodbye = false; showGoodbye(); return; }
   setState("idle", "Du bist dran!");
   showChoices(pendingChoices, 2500);
   turnCue();
+  updateBye();
+}
+
+// ---- goodbye: a calm, predictable end with today's pictures
+let isGoodbye = false;
+function updateBye() {
+  const b = $("bye");
+  b.hidden = childTurns < 2;
+  // After about ten minutes the button gently suggests a break; nothing ends by itself.
+  b.classList.toggle("suggest", Date.now() - sessionStart > 10 * 60 * 1000);
+}
+function showGoodbye() {
+  setState("idle", "");
+  const box = $("byePictures");
+  box.innerHTML = "";
+  for (const p of sessionPictures) {
+    const b = document.createElement("button");
+    b.className = "choice";
+    b.innerHTML = `<span class="choice-emoji"></span><span class="choice-word"></span>`;
+    b.querySelector(".choice-emoji").textContent = p.emoji;
+    b.querySelector(".choice-word").textContent = p.word;
+    b.onclick = async () => {
+      // The child may name them, but is never asked to: tapping just says the word.
+      try {
+        const ev = await api("/api/say", { text: p.word });
+        if (ev.audio) {
+          const bytes = Uint8Array.from(atob(ev.audio), (c) => c.charCodeAt(0));
+          await playBuffer(await audioCtx().decodeAudioData(bytes.buffer));
+        }
+      } catch {}
+    };
+    box.appendChild(b);
+  }
+  document.querySelector(".stage").hidden = true;
+  $("byeScreen").hidden = false;
 }
 
 let lastFailedTurn = null;
@@ -539,7 +593,7 @@ async function readEvents(res) {
       if (!line) continue;
       const ev = JSON.parse(line);
       gotEvent = true;
-      if (ev.type === "user") addBubble("user", ev.text || "…");
+      if (ev.type === "user") { addBubble("user", ev.text || "…"); childTurns++; }
       if (ev.type === "picture") showPicture(ev.emoji, ev.text);
       if (ev.type === "choices") pendingChoices = ev.choices || null;
       if (ev.type === "echo" && ev.audio) enqueueAudio(ev.audio, false); // the tapped word, as a cue
@@ -571,6 +625,18 @@ mic.onclick = () => {
   }
 };
 $("replay").onclick = replayLast;
+$("bye").onclick = () => {
+  if (state === "speaking") interruptPlayback();
+  if (state !== "idle") return;
+  audioCtx();
+  isGoodbye = true;
+  $("bye").hidden = true;
+  showChoices(null);
+  const fd = new FormData();
+  fd.append("goodbye", "1");
+  sendTurn(fd);
+};
+$("again").onclick = () => { $("restart").click(); };
 $("resend").onclick = () => {
   if (state !== "idle" || !lastFailedTurn) return;
   audioCtx();
@@ -588,6 +654,12 @@ $("restart").onclick = async () => {
   stopPlayback();
   await api("/api/reset", {}).catch(() => {});
   logEl.innerHTML = "";
+  sessionPictures = [];
+  childTurns = 0;
+  isGoodbye = false;
+  $("bye").hidden = true;
+  $("byeScreen").hidden = true;
+  document.querySelector(".stage").hidden = false;
   lastReply = [];
   collecting = null;
   $("picture").hidden = true;
