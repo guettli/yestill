@@ -61,6 +61,7 @@ jobs:
       - name: Smoke test the image
         # Run it like the Deployment does (read-only root, /data volume) before anything is pushed.
         run: |
+          trap 'docker logs yestill-smoke 2>&1 | tail -50; docker rm -f yestill-smoke >/dev/null 2>&1 || true' EXIT
           docker volume create yestill-smoke
           docker run -d --name yestill-smoke --read-only --tmpfs /tmp -p 8080:8080 \
             -v yestill-smoke:/data -e FAKE_AI=1 -e RP_ORIGIN=http://127.0.0.1:8080 -e RP_ID=127.0.0.1 \
@@ -68,8 +69,6 @@ jobs:
           for _ in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8080/healthz && break; sleep 1; done
           curl -sf http://127.0.0.1:8080/ | grep -q "<title>"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/me)" = 401
-          docker logs yestill-smoke
-          docker rm -f yestill-smoke
 
       - name: Push image
         if: github.event_name != 'pull_request'
