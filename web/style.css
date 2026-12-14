@@ -19,6 +19,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -80,7 +81,8 @@ input, textarea {
 #status { font-size: 1.4rem; min-height: 1.6em; text-align: center; }
 #log { width: 100%; }
 .bubble { padding: 10px 14px; border-radius: 14px; margin: 8px 0; max-width: 85%; font-size: 1.2rem; }
-.bubble.user { background: #d3f9d8; color: #1b1b1b; margin-left: auto; }
+.bubble.user, .bubble.tap { background: #d3f9d8; color: #1b1b1b; margin-left: auto; }
+.bubble.tap { font-style: italic; }
 .bubble.assistant { background: #d0ebff; color: #1b1b1b; }
 .gear { font-size: 1.4rem; padding: 6px 12px; opacity: .5; -webkit-touch-callout: none; user-select: none; touch-action: manipulation; }
 .replay { font-size: 2.4rem; width: 84px; height: 84px; border-radius: 50%; padding: 0; touch-action: manipulation; }
@@ -104,3 +106,9 @@ input, textarea {
   #pictureEmoji { font-size: min(40vh, 28vw); }
   #mic { width: min(30vh, 200px); height: min(30vh, 200px); font-size: min(14vh, 90px); }
 }
+
+/* Topic cards to start a conversation */
+.topics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 560px; }
+.topic { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 6px; border-radius: 18px; touch-action: manipulation; }
+.topic-emoji { font-size: min(14vw, 64px); line-height: 1.1; }
+.topic-label { font-size: 1.2rem; font-weight: 600; }

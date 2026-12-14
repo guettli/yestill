@@ -5,13 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 type turnEvent struct {
@@ -112,21 +115,25 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, 15<<20)
-	file, hdr, err := r.FormFile("audio")
-	if err != nil {
+	// The body is capped above, so keep everything in memory (no temp files on a read-only root).
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
 		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			httpError(w, "audio too large", http.StatusRequestEntityTooLarge)
+		if errors.As(err, &tooBig) || errors.Is(err, multipart.ErrMessageTooLarge) {
+			httpError(w, "request too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		httpError(w, "audio missing", http.StatusBadRequest)
+		log.Printf("turn form: %v", err)
+		httpError(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	audio, err := io.ReadAll(file)
-	file.Close()
-	if err != nil {
-		httpError(w, "audio too large", http.StatusBadRequest)
+	// A turn is either a recording, a tapped topic card, or a tapped word (picture choice).
+	in, msg := a.turnInput(r, loc)
+	if msg != "" {
+		httpError(w, msg, http.StatusBadRequest)
 		return
+	}
+	if in.newConversation {
+		a.talk.forget(u.ID) // a topic card starts a new conversation
 	}
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
@@ -146,11 +153,16 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	ctx, cancel := context.WithTimeout(r.Context(), turnTimeout)
 	defer cancel()
 	started := time.Now()
-	userText, err := a.talk.transcribe(ctx, u, loc, audio, hdr.Filename)
-	if err != nil {
-		log.Printf("stt: %v", err)
-		send(turnEvent{Type: "error", Text: loc.ErrSTT})
-		return
+	userText, role, modelText := in.shown, "tap", in.model
+	if in.audio != nil {
+		role = "user"
+		userText, err = a.talk.transcribe(ctx, u, loc, in.audio, in.filename)
+		if err != nil {
+			log.Printf("stt: %v", err)
+			send(turnEvent{Type: "error", Text: loc.ErrSTT})
+			return
+		}
+		modelText = userText
 	}
 	send(turnEvent{Type: "user", Text: userText})
 
@@ -160,7 +172,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		send(turnEvent{Type: "done"})
 		return
 	}
-	if err := a.db.addTranscript(u.ID, "user", userText, 0); err != nil {
+	if err := a.db.addTranscript(u.ID, role, userText, 0); err != nil {
 		log.Printf("transcript: %v", err)
 	}
 
@@ -171,7 +183,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	req := chatRequest{
 		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu)...),
 		History: a.talk.history(u.ID),
-		User:    userText,
+		User:    modelText,
 	}
 	var firstAudio time.Duration
 	res, err := a.talk.reply(ctx, req, loc, voice, func(ev turnEvent) {
@@ -210,7 +222,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if pic != nil {
 		remembered = pic.marker() + " " + answer
 	}
-	a.talk.remember(u.ID, chatTurn{User: userText, Assistant: remembered})
+	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered})
 	send(turnEvent{Type: "done"})
 }
 
@@ -378,4 +390,56 @@ func (t *talker) lastPicture(userID int64) *picture {
 		}
 	}
 	return nil
+}
+
+type turnInput struct {
+	audio           []byte
+	filename        string
+	shown           string // what the child "said", for the transcript and the bubble
+	model           string // what the model gets as the user message
+	newConversation bool
+}
+
+func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
+	if id := r.FormValue("topic"); id != "" {
+		t := loc.topic(id)
+		if t == nil {
+			return turnInput{}, "unknown topic"
+		}
+		return turnInput{shown: t.Emoji + " " + t.Label, model: fmt.Sprintf(loc.TopicFormat, t.Label, t.Prompt), newConversation: true}, ""
+	}
+	if word := strings.TrimSpace(r.FormValue("tap")); word != "" {
+		if !validTap(word) {
+			return turnInput{}, "invalid tap"
+		}
+		return turnInput{shown: word, model: fmt.Sprintf(loc.TapFormat, word)}, ""
+	}
+	file, hdr, err := r.FormFile("audio")
+	if err != nil {
+		return turnInput{}, "audio missing"
+	}
+	defer file.Close()
+	audio, err := io.ReadAll(file)
+	if err != nil {
+		return turnInput{}, "audio unreadable"
+	}
+	return turnInput{audio: audio, filename: hdr.Filename}, ""
+}
+
+func (a *app) topics(w http.ResponseWriter, r *http.Request, u *user) {
+	writeJSON(w, localeFor(u.Lang).Topics)
+}
+
+// validTap accepts a short word or phrase as shown on a picture: letters, spaces and hyphens,
+// at most 3 words and 40 characters. It keeps app hints in the model input unambiguous.
+func validTap(s string) bool {
+	if utf8.RuneCountInString(s) > 40 || len(strings.Fields(s)) > 3 {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsLetter(r) && r != ' ' && r != '-' {
+			return false
+		}
+	}
+	return true
 }

@@ -16,6 +16,9 @@ type locale struct {
 	LevelUnknown      string
 	LevelFormat       string // mean utterance length, min words, max words
 	Tempos            map[string]string
+	Topics            []topic
+	TopicFormat       string // label, topic prompt
+	TapFormat         string // tapped word
 	STTHint           string
 	STTNamesHint      string
 	VoiceInstructions string
@@ -66,6 +69,9 @@ Format jeder Antwort: Zuerst ein Bild-Marker [[Emoji|Wort]], dann dein gesproche
 - Das Wort kommt auch in deinem gesprochenen Text vor.
 - Das Kind sieht Bild und Wort groß auf dem Bildschirm. Der Marker wird nicht vorgelesen.
 
+Text in eckigen Klammern in der Eingabe ist ein Hinweis der App, nicht etwas, das das Kind gesagt hat.
+Folge ihm, aber erwähne ihn nicht.
+
 Die Eingabe kommt aus einer automatischen Spracherkennung. Sie gibt die Worte des Kindes möglichst wörtlich
 wieder, auch mit Aussprachefehlern, und kann sich irren.`,
 		ProfileIntro: "Das weißt du über das Kind (nutze es, um konkret und persönlich zu sein):\n",
@@ -80,6 +86,17 @@ wieder, auch mit Aussprachefehlern, und kann sich irren.`,
 			"langsam":      "Sprich etwas langsamer als normal, mit kleinen Pausen zwischen den Sätzen.",
 			"sehr langsam": "Sprich langsam und gedehnt, mit natürlicher, deutlicher Satzmelodie und Betonung auf den wichtigen Wörtern.",
 		},
+		Topics: []topic{
+			{ID: "hallo", Emoji: "👋", Label: "Hallo", Prompt: "Begrüße das Kind mit seinem Namen und sag etwas Fröhliches."},
+			{ID: "heute", Emoji: "☀️", Label: "Heute", Prompt: "Biete zwei Dinge zur Auswahl an, die laut dem, was du über das Kind weißt, heute passiert sein können, als Entweder-oder-Frage. Frag nicht offen, was es gemacht hat."},
+			{ID: "tiere", Emoji: "🐶", Label: "Tiere", Prompt: "Wähle ein Tier, das das Kind kennt oder mag, und mach das Tiergeräusch."},
+			{ID: "essen", Emoji: "🍝", Label: "Essen", Prompt: "Wähle ein Essen, das das Kind mag, und zeig, wie lecker es ist."},
+			{ID: "spielen", Emoji: "⚽", Label: "Spielen", Prompt: "Wähle ein Spiel oder Spielzeug, das das Kind mag."},
+			{ID: "familie", Emoji: "🏠", Label: "Familie", Prompt: "Nenne nur Menschen oder Tiere, die du aus dem Profil kennst, sonst sprich allgemein über Mama oder Papa. Erfinde keine Namen."},
+		},
+		TopicFormat: "[Das Kind hat die Karte „%s“ angetippt und möchte darüber reden. %s Nenne ein konkretes Ding beim Namen " +
+			"und nimm dafür den Bild-Marker. Dann eine Entweder-oder-Frage oder eine kurze Einladung wie „Und du?“. Höchstens zwei kurze Sätze.]",
+		TapFormat: "[Das Kind hat auf das Bild „%s“ getippt.]",
 		STTHint: "Ein Kind mit Down-Syndrom spricht. Schreib wörtlich auf, was es sagt, auch falsch ausgesprochene Wörter " +
 			"und unvollständige Sätze. Nichts verbessern, nichts ergänzen.",
 		STTNamesHint: " Wichtige Namen und Wörter: ",
@@ -125,4 +142,21 @@ func (l *locale) voice(tempo string) string {
 		return l.VoiceInstructions + " " + t
 	}
 	return l.VoiceInstructions
+}
+
+// topic is a conversation starter card on the talk page.
+type topic struct {
+	ID     string `json:"id"`
+	Emoji  string `json:"emoji"`
+	Label  string `json:"label"`
+	Prompt string `json:"-"`
+}
+
+func (l *locale) topic(id string) *topic {
+	for i := range l.Topics {
+		if l.Topics[i].ID == id {
+			return &l.Topics[i]
+		}
+	}
+	return nil
 }

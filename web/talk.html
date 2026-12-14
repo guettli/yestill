@@ -39,6 +39,7 @@
       <div id="pictureEmoji" aria-hidden="true"></div>
       <figcaption id="pictureWord"></figcaption>
     </figure>
+    <div id="topics" class="topics" hidden></div>
     <div class="controls">
     <button id="mic" aria-label="Sprechen">🎤</button>
     <button id="replay" class="replay" aria-label="Nochmal hören" hidden>🔁</button>
@@ -221,6 +222,7 @@ function releaseMic() {
 async function startListening() {
   if (state === "starting" || state === "listening") return;
   setState("starting");
+  showTopics(false);
   audioCtx();
   keepAwake();
   stopPlayback();
@@ -300,12 +302,50 @@ async function onRecordingStopped() {
     setState("idle", "Drück auf den Knopf, wenn du was sagen willst.");
     return;
   }
-  setState("thinking", "Ich denke nach …");
   const type = recorder.mimeType || "audio/webm";
   const blob = new Blob(chunks, { type });
   const ext = type.includes("mp4") ? "mp4" : type.includes("ogg") ? "ogg" : "webm";
   const fd = new FormData();
   fd.append("audio", blob, "turn." + ext);
+  await sendTurn(fd);
+}
+
+// ---- topic cards: tapping one lets the AI open a conversation about it
+let topics = [];
+function showTopics(show) {
+  const box = $("topics");
+  if (show && !box.childElementCount) {
+    for (const t of topics) {
+      const b = document.createElement("button");
+      b.className = "topic";
+      b.innerHTML = `<span class="topic-emoji"></span><span class="topic-label"></span>`;
+      b.querySelector(".topic-emoji").textContent = t.emoji;
+      b.querySelector(".topic-label").textContent = t.label;
+      b.onclick = () => {
+        if (state !== "idle") return;
+        // Play even when the iPad's silent switch is on (Safari 17+).
+        try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
+        audioCtx();
+        keepAwake();
+        stopPlayback();
+        const fd = new FormData();
+        fd.append("topic", t.id);
+        sendTurn(fd);
+      };
+      box.appendChild(b);
+    }
+  }
+  box.hidden = !show || !topics.length;
+}
+
+// After a failed first turn the cards come back, so the child is not left with only the mic.
+function restoreTopics() {
+  if (!logEl.querySelector(".bubble.assistant")) showTopics(true);
+}
+
+async function sendTurn(fd) {
+  showTopics(false);
+  setState("thinking", "Ich denke nach …");
 
   const ac = turnAbort = new AbortController();
   const timer = setTimeout(() => ac.abort(), 60000);
@@ -318,6 +358,7 @@ async function onRecordingStopped() {
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) { location.href = "/"; return; }
       failed = true;
+      restoreTopics();
       setState("idle", data.error || "Da ist etwas schiefgegangen.");
       speakLocal(data.error || "Oh, da hat etwas nicht geklappt.");
       return;
@@ -329,6 +370,7 @@ async function onRecordingStopped() {
       return;
     }
     console.error(e);
+    restoreTopics();
     setState("idle", "Keine Verbindung. Nochmal versuchen?");
     speakLocal("Oh, das hat nicht geklappt. Nochmal!");
     return;
@@ -338,7 +380,7 @@ async function onRecordingStopped() {
   await playChain;
   keepReply();
   if (state !== "speaking" && state !== "thinking") return; // interrupted by the child
-  if (failed) { setState("idle"); return; }
+  if (failed) { restoreTopics(); setState("idle"); return; }
   setState("idle", "Du bist dran!");
   turnCue();
 }
@@ -402,6 +444,7 @@ $("restart").onclick = async () => {
   lastReply = [];
   collecting = null;
   $("picture").hidden = true;
+  showTopics(true);
   $("replay").hidden = true;
   $("parentMenu").hidden = true;
   setState("idle", "Neues Gespräch! Erzähl mir was!");
@@ -416,6 +459,8 @@ $("restart").onclick = async () => {
     if (me.waitSeconds) settings.waitSeconds = me.waitSeconds;
     if (me.tempo) settings.tempo = me.tempo;
     $("adminLink").hidden = !me.isAdmin;
+    topics = await api("/api/topics").catch(() => []);
+    if (!logEl.childElementCount) showTopics(true);
   } catch { location.href = "/"; }
 })();
 </script>
