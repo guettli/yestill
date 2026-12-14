@@ -70,7 +70,8 @@ var migrations = []string{
 		turns       INTEGER NOT NULL,
 		longest     TEXT NOT NULL
 	 );
-	 CREATE INDEX summaries_user ON summaries(user_id, id);`,
+	 CREATE INDEX summaries_user ON summaries(user_id, id);
+	 ALTER TABLE users ADD COLUMN use_memories INTEGER NOT NULL DEFAULT 1;`,
 }
 
 func migrate(db *sql.DB) error {
@@ -103,13 +104,14 @@ type store struct {
 }
 
 type user struct {
-	ID       int64  `json:"id"`
-	Handle   []byte `json:"-"`
-	Name     string `json:"name"`
-	Approved bool   `json:"approved"`
-	IsAdmin  bool   `json:"isAdmin"`
-	Profile  string `json:"profile"`
-	Lang     string `json:"lang"`
+	ID          int64  `json:"id"`
+	Handle      []byte `json:"-"`
+	Name        string `json:"name"`
+	Approved    bool   `json:"approved"`
+	IsAdmin     bool   `json:"isAdmin"`
+	Profile     string `json:"profile"`
+	Lang        string `json:"lang"`
+	UseMemories bool   `json:"useMemories"` // memories of earlier conversations go into the prompt
 	// Per-child settings, edited by an admin.
 	TargetWords  string    `json:"targetWords"`  // one word or short phrase per line
 	Tempo        string    `json:"tempo"`        // speaking tempo of the voice, see tempos
@@ -192,12 +194,12 @@ func (s *store) updateCredential(userID int64, cred *webauthn.Credential) error 
 	return err
 }
 
-const userCols = `id, handle, name, approved, is_admin, profile, lang, target_words, tempo, pause_seconds, wait_seconds, created_at`
+const userCols = `id, handle, name, approved, is_admin, profile, lang, use_memories, target_words, tempo, pause_seconds, wait_seconds, created_at`
 
 func scanUser(row interface{ Scan(...any) error }) (*user, error) {
 	u := &user{}
 	var created string
-	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &u.Lang, &u.TargetWords, &u.Tempo, &u.PauseSeconds, &u.WaitSeconds, &created); err != nil {
+	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &u.Lang, &u.UseMemories, &u.TargetWords, &u.Tempo, &u.PauseSeconds, &u.WaitSeconds, &created); err != nil {
 		return nil, err
 	}
 	u.CreatedAt, _ = time.Parse(time.RFC3339, created)
@@ -263,6 +265,7 @@ type userUpdate struct {
 	Tempo        *string  `json:"tempo"`
 	PauseSeconds *float64 `json:"pauseSeconds"`
 	WaitSeconds  *float64 `json:"waitSeconds"`
+	UseMemories  *bool    `json:"useMemories"`
 }
 
 // updateUser applies upd. Returns sql.ErrNoRows for unknown ids.
@@ -274,8 +277,9 @@ func (s *store) updateUser(id int64, upd userUpdate) error {
 		target_words  = COALESCE(?, target_words),
 		tempo         = COALESCE(?, tempo),
 		pause_seconds = COALESCE(?, pause_seconds),
-		wait_seconds  = COALESCE(?, wait_seconds)
-		WHERE id = ?`, upd.Approved, upd.IsAdmin, upd.Profile, upd.TargetWords, upd.Tempo, upd.PauseSeconds, upd.WaitSeconds, id)
+		wait_seconds  = COALESCE(?, wait_seconds),
+		use_memories  = COALESCE(?, use_memories)
+		WHERE id = ?`, upd.Approved, upd.IsAdmin, upd.Profile, upd.TargetWords, upd.Tempo, upd.PauseSeconds, upd.WaitSeconds, upd.UseMemories, id)
 	if err != nil {
 		return err
 	}
@@ -396,7 +400,8 @@ func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
 }
 
 func (s *store) turnsToday(userID int64) (int, error) {
-	start := time.Now().UTC().Truncate(24 * time.Hour).Format(time.RFC3339)
+	y, m, d := time.Now().In(appLocation).Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, appLocation).UTC().Format(time.RFC3339)
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM transcript WHERE user_id = ? AND role IN ('user', 'tap') AND ts >= ?`, userID, start).Scan(&n)
 	return n, err
@@ -439,13 +444,21 @@ func (s *store) unsummarized(userID int64) ([]transcriptLine, int64, error) {
 	return out, last, rows.Err()
 }
 
-func (s *store) addSummary(userID, uptoID int64, sum summary, turns int, longest string) error {
+// addSummary stores a summary covering the transcript up to uptoID; at is the conversation time.
+func (s *store) addSummary(userID, uptoID int64, at string, sum summary, turns int, longest string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	ts := now()
+	var done int64
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(upto_id), 0) FROM summaries WHERE user_id = ?`, userID).Scan(&done); err != nil {
+		return err
+	}
+	if done >= uptoID {
+		return nil // someone else was faster
+	}
+	ts := at
 	for _, m := range sum.Memories {
 		if m = strings.TrimSpace(m); m == "" {
 			continue
@@ -501,4 +514,16 @@ func (s *store) summaries(userID int64, limit int) ([]summaryRow, error) {
 func (s *store) deleteMemory(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM memories WHERE id = ?`, id)
 	return err
+}
+
+// lastTranscriptTime returns the time of the newest transcript line (zero if none).
+func (s *store) lastTranscriptTime(userID int64) (time.Time, error) {
+	var ts sql.NullString
+	if err := s.db.QueryRow(`SELECT MAX(ts) FROM transcript WHERE user_id = ?`, userID).Scan(&ts); err != nil {
+		return time.Time{}, err
+	}
+	if !ts.Valid {
+		return time.Time{}, nil
+	}
+	return time.Parse(time.RFC3339, ts.String)
 }

@@ -6,6 +6,7 @@ package main
 import (
 	"embed"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"io/fs"
@@ -79,10 +80,18 @@ type app struct {
 	wa         *webauthn.WebAuthn
 	ceremonies *ceremonyStore
 	talk       *talker
+	backoff    *summaryBackoff
 }
+
+// appLocation is the time zone of the families using the app (TZ, default Europe/Berlin).
+// The container has no zoneinfo, hence the embedded time/tzdata.
+var appLocation = time.UTC
 
 func main() {
 	cfg := loadConfig()
+	if loc, err := time.LoadLocation(env("TZ", "Europe/Berlin")); err == nil {
+		appLocation = loc
+	}
 	talk, err := newTalkerFromConfig(cfg)
 	if err != nil {
 		log.Fatal(err)
@@ -108,6 +117,7 @@ func main() {
 		wa:         wa,
 		ceremonies: newCeremonyStore(),
 		talk:       talk,
+		backoff:    newSummaryBackoff(),
 	}
 
 	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)

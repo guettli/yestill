@@ -65,6 +65,8 @@ function card(u) {
         <input name="waitSeconds" type="number" min="3" max="40" step="1" value="${u.waitSeconds}" style="width:90px">
       </label>
     </div>
+    <p><label class="muted"><input type="checkbox" name="useMemories" style="width:auto" ${u.useMemories ? "checked" : ""}>
+      Erinnerungen an frühere Gespräche verwenden</label></p>
     <div class="row" style="margin-top:8px"><button class="primary" data-act="save">Speichern</button><span class="muted saved"></span></div>
     <div class="memories"></div>
     <div class="transcript"></div>`;
@@ -82,6 +84,7 @@ function card(u) {
         tempo: q("[name=tempo]").value,
         pauseSeconds: parseFloat(q("[name=pauseSeconds]").value),
         waitSeconds: parseFloat(q("[name=waitSeconds]").value),
+        useMemories: q("[name=useMemories]").checked,
       });
       q(".saved").textContent = "gespeichert";
     } catch (e) { $("err").textContent = e.message; }
@@ -115,7 +118,7 @@ async function showMemories(u, box) {
     d.className = "card";
     d.appendChild(h("div", `${day(s.ts)} · ${s.turns} Äußerungen`, "muted"));
     d.appendChild(h("p", s.parentNote));
-    if (s.newWords) d.appendChild(h("p", "Wörter: " + s.newWords, "muted"));
+    if (s.newWords) d.appendChild(h("p", "Wörter aus dem Gespräch: " + s.newWords, "muted"));
     if (s.longest) d.appendChild(h("p", "Längste Äußerung (laut Spracherkennung): „" + s.longest + "“", "muted"));
     box.appendChild(d);
   }

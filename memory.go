@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -50,14 +52,18 @@ func (a *app) summarizeIdle(ctx context.Context) {
 // summarizeUser summarizes the transcript lines that are newer than the last summary, if the last
 // line is older than quietSince.
 func (a *app) summarizeUser(ctx context.Context, u *user, quietSince time.Time) error {
+	if a.talk.summarizer == nil || !a.backoff.ready(u.ID) {
+		return nil
+	}
+	latest, err := a.db.lastTranscriptTime(u.ID)
+	if err != nil || latest.IsZero() || latest.After(quietSince) {
+		return err // nothing yet, or the conversation is still going on
+	}
 	lines, lastID, err := a.db.unsummarized(u.ID)
 	if err != nil || len(lines) == 0 {
 		return err
 	}
-	last, _ := time.Parse(time.RFC3339, lines[len(lines)-1].TS)
-	if last.After(quietSince) {
-		return nil // still going on
-	}
+	at := lines[len(lines)-1].TS // memories carry the time of the conversation
 	var b strings.Builder
 	turns, longest := 0, ""
 	for _, l := range lines {
@@ -76,24 +82,80 @@ func (a *app) summarizeUser(ctx context.Context, u *user, quietSince time.Time) 
 	}
 	if turns == 0 {
 		// Nothing the child said; just mark it as done.
-		return a.db.addSummary(u.ID, lastID, summary{}, 0, "")
+		return a.db.addSummary(u.ID, lastID, at, summary{}, 0, "")
 	}
 	loc := localeFor(u.Lang)
 	system := loc.SummaryPrompt
 	if p := strings.TrimSpace(u.Profile); p != "" {
 		system += "\n\n" + loc.ProfileIntro + p
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	s, err := a.talk.summarizer.Summarize(ctx, system, b.String())
+	known, err := a.db.memories(u.ID, 30)
 	if err != nil {
 		return err
 	}
-	return a.db.addSummary(u.ID, lastID, s, turns, longest)
+	if len(known) > 0 {
+		system += "\n\n" + loc.KnownMemoriesIntro
+		for _, m := range known {
+			system += "\n- " + m.Text
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	s, err := a.talk.summarizer.Summarize(ctx, system, b.String())
+	if errors.Is(err, errSummaryImpossible) || err != nil && a.backoff.failed(u.ID) {
+		// Give up on these lines for good instead of paying for the same call again and again.
+		log.Printf("summary user=%d: giving up: %v", u.ID, err)
+		return a.db.addSummary(u.ID, lastID, at, summary{ParentNote: loc.SummaryFailed}, -1, "")
+	}
+	if err != nil {
+		return err // retried later with backoff
+	}
+	a.backoff.ok(u.ID)
+	return a.db.addSummary(u.ID, lastID, at, s, turns, longest)
 }
 
-// memoryContext is the prompt block with the newest memories, oldest first.
-func memoryContext(loc *locale, mems []memory) string {
+// summaryBackoff spaces out retries after failed summaries: 2, 4, 8 … minutes, then gives up.
+type summaryBackoff struct {
+	mu   sync.Mutex
+	next map[int64]time.Time
+	n    map[int64]int
+}
+
+const summaryMaxFailures = 5
+
+func newSummaryBackoff() *summaryBackoff {
+	return &summaryBackoff{next: map[int64]time.Time{}, n: map[int64]int{}}
+}
+
+func (b *summaryBackoff) ready(id int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return time.Now().After(b.next[id])
+}
+
+// failed records a failure and reports whether it is time to give up.
+func (b *summaryBackoff) failed(id int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.n[id]++
+	if b.n[id] >= summaryMaxFailures {
+		delete(b.n, id)
+		delete(b.next, id)
+		return true
+	}
+	b.next[id] = time.Now().Add(time.Minute << b.n[id])
+	return false
+}
+
+func (b *summaryBackoff) ok(id int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.n, id)
+	delete(b.next, id)
+}
+
+// memoryContext is the prompt block with the newest memories, oldest first, dated relative to today.
+func memoryContext(loc *locale, mems []memory, today time.Time) string {
 	if len(mems) == 0 {
 		return ""
 	}
@@ -101,7 +163,7 @@ func memoryContext(loc *locale, mems []memory) string {
 	b.WriteString(loc.MemoriesIntro)
 	for i := len(mems) - 1; i >= 0; i-- {
 		ts, _ := time.Parse(time.RFC3339, mems[i].TS)
-		fmt.Fprintf(&b, "- %s: %s\n", ts.Local().Format("02.01."), mems[i].Text)
+		fmt.Fprintf(&b, "- %s: %s\n", loc.relativeDay(ts, today), mems[i].Text)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

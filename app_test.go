@@ -35,7 +35,7 @@ func testApp(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &app{cfg: cfg, db: db, wa: wa, ceremonies: newCeremonyStore(), talk: talk}
+	return &app{cfg: cfg, db: db, wa: wa, ceremonies: newCeremonyStore(), talk: talk, backoff: newSummaryBackoff()}
 }
 
 // newUser creates a user directly in the store and returns a session cookie for it.
@@ -339,13 +339,13 @@ func TestFirstRegistrationFailsClosedWithoutToken(t *testing.T) {
 func TestChildContextHasProfileTargetsAndLevel(t *testing.T) {
 	loc := localeFor("de-DE")
 	u := &user{Profile: "Hund: Bello", TargetWords: "Ball\n\n  Banane \n"}
-	got := strings.Join(childContext(loc, u, 1.6, nil), "\n---\n")
+	got := strings.Join(childContext(loc, u, 1.6, nil, time.Now()), "\n---\n")
 	for _, want := range []string{"Hund: Bello", "- Ball\n- Banane", "1,6 Wörter", "2 bis 3 Wörter"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if got := childContext(loc, &user{}, 0, nil); len(got) != 1 || got[0] != loc.LevelUnknown {
+	if got := childContext(loc, &user{}, 0, nil, time.Now()); len(got) != 2 || got[1] != loc.LevelUnknown || !strings.HasPrefix(got[0], "Heute ist") {
 		t.Fatalf("empty child: %q", got)
 	}
 }
@@ -640,9 +640,13 @@ func TestSummaryCreatesMemoriesAndParentNote(t *testing.T) {
 	if len(mems) != 1 || len(sums) != 1 || sums[0].Turns != 2 || sums[0].NewWords != "Ball, Hund" || sums[0].Longest == "" {
 		t.Fatalf("memories %+v summaries %+v", mems, sums)
 	}
-	got := strings.Join(childContext(localeFor("de-DE"), kid, 0, mems), "\n")
-	if !strings.Contains(got, "Hat von einem Ball erzählt.") {
+	got := strings.Join(childContext(localeFor("de-DE"), kid, 0, mems, time.Now()), "\n")
+	if !strings.Contains(got, "- heute: Hat von einem Ball erzählt.") {
 		t.Fatalf("memory not in prompt: %s", got)
+	}
+	kid.UseMemories = false
+	if got := strings.Join(childContext(localeFor("de-DE"), kid, 0, mems, time.Now()), "\n"); strings.Contains(got, "Ball") {
+		t.Fatalf("memories switched off but in prompt: %s", got)
 	}
 
 	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/users/2/memories", nil), adminCookie)
@@ -659,3 +663,58 @@ func TestSummaryCreatesMemoriesAndParentNote(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+type failingSummarizer struct {
+	err   error
+	calls *int
+}
+
+func (f failingSummarizer) Summarize(ctx context.Context, system, transcript string) (summary, error) {
+	*f.calls++
+	return summary{}, f.err
+}
+
+func TestSummaryGivesUpInsteadOfPayingForever(t *testing.T) {
+	for _, tc := range []struct {
+		err       error
+		wantCalls int
+	}{
+		{errSummaryImpossible, 1},               // refusal, max tokens, bad JSON: give up at once
+		{errors.New("503"), summaryMaxFailures}, // transient: back off, then give up
+	} {
+		a := testApp(t)
+		u, c := newUser(t, a, "kid")
+		do(t, a.routes(), turnRequest(t, []byte("x")), c)
+		calls := 0
+		a.talk.summarizer = failingSummarizer{err: tc.err, calls: &calls}
+		for i := 0; i < 20; i++ {
+			a.backoff.next = map[int64]time.Time{} // pretend the backoff time passed
+			_ = a.summarizeUser(context.Background(), u, time.Now().Add(time.Minute))
+		}
+		if calls != tc.wantCalls {
+			t.Errorf("%v: %d calls, want %d", tc.err, calls, tc.wantCalls)
+		}
+		if lines, _, _ := a.db.unsummarized(u.ID); len(lines) != 0 {
+			t.Errorf("%v: lines not marked as done", tc.err)
+		}
+	}
+}
+
+func TestRelativeDay(t *testing.T) {
+	loc := localeFor("de-DE")
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+	today := time.Date(2026, 12, 15, 9, 0, 0, 0, berlin)
+	// 23:30 UTC on the 14th is already the 15th in Berlin.
+	for ts, want := range map[time.Time]string{
+		time.Date(2026, 12, 14, 23, 30, 0, 0, time.UTC): "heute",
+		time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC):  "gestern",
+		time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC):  "vor 5 Tagen",
+	} {
+		if got := loc.relativeDay(ts, today); got != want {
+			t.Errorf("%v: %q, want %q", ts, got, want)
+		}
+	}
+	if got := loc.todayLine(today); got != "Heute ist Dienstag, der 15.12.2026." {
+		t.Errorf("today: %q", got)
+	}
+}

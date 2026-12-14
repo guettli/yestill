@@ -3,32 +3,38 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // locale bundles everything that depends on the language the child practises.
 // Only German exists for now; adding a language means adding one entry to locales.
 type locale struct {
-	Code              string // BCP 47, e.g. "de-DE"
-	STTLanguage       string // ISO 639-1 for speech-to-text
-	SystemPrompt      string
-	ProfileIntro      string
-	TargetWordsIntro  string
-	LevelUnknown      string
-	LevelFormat       string // mean utterance length, min words, max words
-	Tempos            map[string]string
-	MemoriesIntro     string
-	SummaryPrompt     string
-	Topics            []topic
-	TopicFormat       string // label, topic prompt
-	TapFormat         string // tapped word
-	STTHint           string
-	STTNamesHint      string
-	VoiceInstructions string
-	NotHeard          string
-	RefusalFallback   string
-	ErrSTT            string
-	ErrLLM            string
-	ErrDailyLimit     string
+	Code               string // BCP 47, e.g. "de-DE"
+	STTLanguage        string // ISO 639-1 for speech-to-text
+	SystemPrompt       string
+	ProfileIntro       string
+	TargetWordsIntro   string
+	LevelUnknown       string
+	LevelFormat        string // mean utterance length, min words, max words
+	Tempos             map[string]string
+	MemoriesIntro      string
+	KnownMemoriesIntro string
+	SummaryPrompt      string
+	SummaryFailed      string
+	TodayFormat        string // weekday, date
+	Weekdays           [7]string
+	DaysAgo            func(days int) string
+	Topics             []topic
+	TopicFormat        string // label, topic prompt
+	TapFormat          string // tapped word
+	STTHint            string
+	STTNamesHint       string
+	VoiceInstructions  string
+	NotHeard           string
+	RefusalFallback    string
+	ErrSTT             string
+	ErrLLM             string
+	ErrDailyLimit      string
 }
 
 const defaultLang = "de-DE"
@@ -89,17 +95,39 @@ wieder, auch mit Aussprachefehlern, und kann sich irren.`,
 			"sehr langsam": "Sprich langsam und gedehnt, mit natürlicher, deutlicher Satzmelodie und Betonung auf den wichtigen Wörtern.",
 		},
 		MemoriesIntro: "Erinnerungen an frühere Gespräche. Greif manchmal eine davon auf, wenn es passt, " +
-			"aber nicht in jeder Antwort, und nie als Prüfungsfrage:\n",
+			"aber nicht in jeder Antwort, nie als Prüfungsfrage und nur fröhliche oder neutrale Themen:\n",
+		KnownMemoriesIntro: "Diese Erinnerungen gibt es schon. Schreib nur Neues, nichts, was hier oder im Profil schon steht:",
+		SummaryFailed:      "Für dieses Gespräch konnte keine Zusammenfassung erstellt werden.",
+		TodayFormat:        "Heute ist %s, der %s.",
+		Weekdays:           [7]string{"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"},
+		DaysAgo: func(d int) string {
+			switch d {
+			case 0:
+				return "heute"
+			case 1:
+				return "gestern"
+			case 2:
+				return "vorgestern"
+			}
+			return fmt.Sprintf("vor %d Tagen", d)
+		},
 		SummaryPrompt: `Du bekommst das Protokoll eines Gesprächs zwischen einem Kind mit Down-Syndrom und "Sprechfreund",
 einer KI, mit der das Kind sprechen übt. Die Worte des Kindes kommen aus einer Spracherkennung und können Fehler enthalten.
 
 Schreib auf Deutsch:
-- memories: 0 bis 3 kurze Sätze über Dinge aus dem Leben des Kindes, die es selbst erzählt hat (Erlebnisse, Vorlieben,
-  Menschen, Tiere), die man in einem späteren Gespräch wieder aufgreifen kann. Nur was das Kind wirklich gesagt hat,
-  nichts erfinden, Unsicheres weglassen. Keine Bewertungen der Aussprache.
+- memories: 0 bis 3 kurze Sätze über Dinge aus dem Leben des Kindes, die man in einem späteren Gespräch fröhlich
+  wieder aufgreifen kann (Erlebnisse, Vorlieben, Menschen, Tiere). Strenge Regeln:
+  - Nur was das Kind von sich aus und verständlich erzählt hat. Antworten auf Entweder-oder- oder Ja-Nein-Fragen
+    der KI sind keine Tatsachen. Unsicheres und alles, was nach einem Erkennungsfehler aussieht, weglassen.
+  - Vorsichtig formulieren: "Hat erzählt, dass …".
+  - Keine Erinnerungen zu Krankheit, Schmerzen, Tod, Streit in der Familie, Ängsten, Strafen oder dem Körper.
+    Solche Themen gehören in parent_note.
+  - Keine Bewertungen der Aussprache.
 - parent_note: 1 bis 3 Sätze für die Eltern: worüber gesprochen wurde, was gut lief, und eine konkrete Idee,
-  worüber sie heute mit dem Kind reden können. Freundlich und ermutigend.
-- new_words: bis zu 15 interessante Wörter (Nomen, Verben, Adjektive), die das Kind selbst gesagt hat, nicht die KI.`,
+  worüber sie in den nächsten Tagen mit dem Kind reden können. Wenn das Kind etwas Belastendes erwähnt hat,
+  schreib es hier behutsam hinein. Freundlich und ermutigend.
+- new_words: bis zu 15 interessante Wörter (Nomen, Verben, Adjektive), die das Kind selbst gesagt hat, nicht die KI.
+  Wörter, die nach Erkennungsfehlern aussehen, weglassen.`,
 		Topics: []topic{
 			{ID: "hallo", Emoji: "👋", Label: "Hallo", Prompt: "Begrüße das Kind mit seinem Namen und sag etwas Fröhliches."},
 			{ID: "heute", Emoji: "☀️", Label: "Heute", Prompt: "Biete zwei Dinge zur Auswahl an, die laut dem, was du über das Kind weißt, heute passiert sein können, als Entweder-oder-Frage. Frag nicht offen, was es gemacht hat."},
@@ -173,4 +201,20 @@ func (l *locale) topic(id string) *topic {
 		}
 	}
 	return nil
+}
+
+// relativeDay describes ts relative to today in the user's time zone ("gestern", "vor 3 Tagen").
+func (l *locale) relativeDay(ts, today time.Time) string {
+	y1, m1, d1 := ts.In(today.Location()).Date()
+	y2, m2, d2 := today.Date()
+	days := int(time.Date(y2, m2, d2, 0, 0, 0, 0, time.UTC).Sub(time.Date(y1, m1, d1, 0, 0, 0, 0, time.UTC)).Hours() / 24)
+	if days < 0 {
+		days = 0
+	}
+	return l.DaysAgo(days)
+}
+
+// todayLine tells the model the current day so memories make sense.
+func (l *locale) todayLine(today time.Time) string {
+	return fmt.Sprintf(l.TodayFormat, l.Weekdays[today.Weekday()], today.Format("2.1.2006"))
 }

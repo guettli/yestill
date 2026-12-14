@@ -187,7 +187,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		log.Printf("memories: %v", err)
 	}
 	req := chatRequest{
-		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu, mems)...),
+		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu, mems, time.Now().In(appLocation))...),
 		History: a.talk.history(u.ID),
 		User:    modelText,
 	}
@@ -244,12 +244,15 @@ func (t *talker) transcribe(ctx context.Context, u *user, loc *locale, audio []b
 }
 
 // childContext returns the per-child system prompt blocks: profile, memories, target words and level.
-func childContext(loc *locale, u *user, mlu float64, mems []memory) []string {
-	var out []string
+func childContext(loc *locale, u *user, mlu float64, mems []memory, today time.Time) []string {
+	out := []string{loc.todayLine(today)}
 	if p := strings.TrimSpace(u.Profile); p != "" {
 		out = append(out, loc.ProfileIntro+p)
 	}
-	if m := memoryContext(loc, mems); m != "" {
+	if !u.UseMemories {
+		mems = nil
+	}
+	if m := memoryContext(loc, mems, today); m != "" {
 		out = append(out, m)
 	}
 	var words []string

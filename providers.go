@@ -192,6 +192,9 @@ type unconfiguredAI struct{}
 
 var errNotConfigured = errors.New("AI API keys are not configured")
 
+// errSummaryImpossible means retrying the same summary will not help.
+var errSummaryImpossible = errors.New("summary impossible")
+
 func (unconfiguredAI) Transcribe(context.Context, []byte, string, *locale, string) (string, error) {
 	return "", errNotConfigured
 }
@@ -307,23 +310,19 @@ func (c *claudeChat) Summarize(ctx context.Context, system, transcript string) (
 	if err != nil {
 		return summary{}, err
 	}
-	if msg.StopReason == anthropic.StopReasonRefusal {
-		return summary{}, errors.New("summary refused")
+	if msg.StopReason == anthropic.StopReasonRefusal || msg.StopReason == anthropic.StopReasonMaxTokens {
+		return summary{}, fmt.Errorf("%w: stop reason %s", errSummaryImpossible, msg.StopReason)
 	}
 	for _, b := range msg.Content {
 		if t, ok := b.AsAny().(anthropic.TextBlock); ok {
 			var s summary
 			if err := json.Unmarshal([]byte(t.Text), &s); err != nil {
-				return summary{}, fmt.Errorf("summary json: %w", err)
+				return summary{}, fmt.Errorf("%w: json: %v", errSummaryImpossible, err)
 			}
 			return s, nil
 		}
 	}
-	return summary{}, errors.New("summary: no text block")
-}
-
-func (unconfiguredAI) Summarize(context.Context, string, string) (summary, error) {
-	return summary{}, errNotConfigured
+	return summary{}, fmt.Errorf("%w: no text block", errSummaryImpossible)
 }
 
 func (f *fakeAI) Summarize(ctx context.Context, system, transcript string) (summary, error) {
