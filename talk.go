@@ -10,6 +10,7 @@ import (
 	"log"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -171,10 +172,11 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	ctx, cancel := context.WithTimeout(r.Context(), turnTimeout)
 	defer cancel()
 	started := time.Now()
+	days := a.recentDayNotes(u.ID, time.Now())
 	userText, role, modelText := in.shown, "tap", in.model
 	if in.audio != nil {
 		role = "user"
-		userText, err = a.talk.transcribe(ctx, u, loc, in.audio, in.filename)
+		userText, err = a.talk.transcribe(ctx, u, loc, in.audio, in.filename, days)
 		if err != nil {
 			log.Printf("stt: %v", err)
 			send(turnEvent{Type: "error", Text: loc.ErrSTT})
@@ -205,8 +207,9 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if err != nil {
 		log.Printf("memories: %v", err)
 	}
+	now := time.Now().In(appLocation)
 	req := chatRequest{
-		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu, mems, time.Now().In(appLocation))...),
+		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu, mems, now, days)...),
 		History: a.talk.history(u.ID),
 		User:    modelText,
 	}
@@ -242,6 +245,11 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if err := a.db.addTranscript(u.ID, "assistant", stored, firstAudio); err != nil {
 		log.Printf("transcript: %v", err)
 	}
+	if res.Unclear && role == "user" {
+		if err := a.db.markLastUtteranceUnclear(u.ID); err != nil {
+			log.Printf("transcript: %v", err)
+		}
+	}
 	// The history keeps the marker so the model sees its own format and can keep the picture.
 	// If the model forgot it, the picture still on screen stands in.
 	pic := res.Picture
@@ -262,20 +270,32 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 
 // transcribe turns the recording into text. Names from the profile help spelling, but the hint
 // asks for a literal transcript so that mispronounced words stay visible to the model.
-func (t *talker) transcribe(ctx context.Context, u *user, loc *locale, audio []byte, filename string) (string, error) {
+func (t *talker) transcribe(ctx context.Context, u *user, loc *locale, audio []byte, filename string, days []dayNote) (string, error) {
 	hint := loc.STTHint
-	if p := strings.TrimSpace(u.Profile); p != "" {
-		hint += loc.STTNamesHint + firstRunes(p, 600)
+	words := strings.TrimSpace(u.Profile)
+	for _, d := range days {
+		words += " " + d.Text // "Zoo", "Oma": what the child is likely to talk about
+	}
+	if words = strings.TrimSpace(words); words != "" {
+		hint += loc.STTNamesHint + firstRunes(words, 800)
 	}
 	text, err := t.stt.Transcribe(ctx, audio, filename, loc, hint)
 	return strings.TrimSpace(text), err
 }
 
 // childContext returns the per-child system prompt blocks: profile, memories, target words and level.
-func childContext(loc *locale, u *user, mlu float64, mems []memory, today time.Time) []string {
+func childContext(loc *locale, u *user, mlu float64, mems []memory, today time.Time, days []dayNote) []string {
 	out := []string{loc.todayLine(today)}
 	if p := strings.TrimSpace(u.Profile); p != "" {
 		out = append(out, loc.ProfileIntro+p)
+	}
+	if len(days) > 0 {
+		var b strings.Builder
+		b.WriteString(loc.DayNotesIntro)
+		for _, d := range days {
+			fmt.Fprintf(&b, "- %s: %s\n", loc.relativeDay(d.Day, today), d.Text)
+		}
+		out = append(out, strings.TrimRight(b.String(), "\n"))
 	}
 	if !u.UseMemories {
 		mems = nil
@@ -300,6 +320,7 @@ type replyResult struct {
 	Picture  *picture // nil if the model sent none
 	Fallback bool     // the answer was replaced by the friendly fallback
 	Choices  []picture
+	Unclear  bool // the model said it did not understand the child
 }
 
 // reply streams the chat answer, cuts it into sentences and synthesizes them concurrently while
@@ -335,6 +356,9 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice,
 	}
 	var spoken []string
 	emit := func(sentence string) {
+		if unclearRe.MatchString(sentence) {
+			res.Unclear = true
+		}
 		if cs := parseChoices(sentence); cs != nil && res.Choices == nil && echo == "" {
 			// No choices on the answer to a tap: speech stays the first channel.
 			res.Choices = cs
@@ -562,4 +586,45 @@ func (t *talker) currentChoices(userID int64) []picture {
 		return nil
 	}
 	return c.choices
+}
+
+type dayNote struct {
+	Day  time.Time
+	Text string
+}
+
+// recentDayNotes returns the parents' notes for yesterday and today, oldest first.
+func (a *app) recentDayNotes(userID int64, now time.Time) []dayNote {
+	var out []dayNote
+	for _, d := range []time.Time{now.AddDate(0, 0, -1), now} {
+		text, err := a.db.dayNote(userID, dayKey(d))
+		if err != nil {
+			log.Printf("day note: %v", err)
+			continue
+		}
+		if text != "" {
+			out = append(out, dayNote{Day: d, Text: text})
+		}
+	}
+	return out
+}
+
+func (a *app) adminSetDayNote(w http.ResponseWriter, r *http.Request, _ *user) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		httpError(w, "bad id", http.StatusBadRequest)
+		return
+	}
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || utf8.RuneCountInString(req.Text) > 500 {
+		httpError(w, "Höchstens 500 Zeichen.", http.StatusBadRequest)
+		return
+	}
+	if err := a.db.setDayNote(id, dayKey(time.Now()), req.Text); err != nil {
+		httpError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
 }

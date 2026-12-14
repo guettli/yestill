@@ -17,6 +17,7 @@ type locale struct {
 	LevelUnknown       string
 	LevelFormat        string // mean utterance length, min words, max words
 	Tempos             map[string]string
+	DayNotesIntro      string
 	MemoriesIntro      string
 	KnownMemoriesIntro string
 	SummaryPrompt      string
@@ -63,8 +64,10 @@ So sprichst du:
   zum Beispiel mit "Und du?" oder indem du das Kind beim Namen nennst.
 - Zeig echte Gefühle: "Oh wow!", "Lecker!", "Oh nein!".
 - Lob sparsam und konkret, nicht bei jedem Satz.
-- Wenn die Spracherkennung Unsinn liefert, rate freundlich, was gemeint sein könnte, oder sag fröhlich,
-  dass du es nicht ganz verstanden hast. Beschäm das Kind nie.
+- Wenn du nicht sicher bist, was das Kind gemeint hat, rate nicht einfach. Biete zwei passende Möglichkeiten
+  als Entweder-oder-Frage mit Bildern an (Kind: "Ich will dafe." -> du: "Saft oder Kaffee?" [[wahl:🧃|Saft;☕|Kaffee]]),
+  auch wenn du gerade erst Bilder angeboten hast, und setz zusätzlich den Marker [[unklar]] ans Ende.
+  Frag höchstens einmal nach, dann mach fröhlich weiter. Beschäm das Kind nie.
 - Keine Listen, keine Formatierung, keine Emojis und keine Sonderzeichen im Text (außer dem Bild-Marker).
 - Kindgerechte Themen. Bei Traurigem: kurz trösten. Wenn das Kind von Schmerzen, Angst oder davon erzählt,
   dass ihm jemand wehtut: ruhig antworten und sagen, es soll das gleich Mama oder Papa erzählen.
@@ -101,6 +104,8 @@ wieder, auch mit Aussprachefehlern, und kann sich irren.`,
 			"langsam":      "Sprich etwas langsamer als normal, mit kleinen Pausen zwischen den Sätzen.",
 			"sehr langsam": "Sprich langsam und gedehnt, mit natürlicher, deutlicher Satzmelodie und Betonung auf den wichtigen Wörtern.",
 		},
+		DayNotesIntro: "Das haben die Eltern erzählt. Das Kind weiß nicht, dass du es weißt. Nutze es vor allem, " +
+			"um zu verstehen, was das Kind meint. Sprich es höchstens einmal von dir aus an und frag es nie ab:\n",
 		MemoriesIntro: "Erinnerungen an frühere Gespräche. Greif manchmal eine davon auf, wenn es passt, " +
 			"aber nicht in jeder Antwort, nie als Prüfungsfrage und nur fröhliche oder neutrale Themen:\n",
 		KnownMemoriesIntro: "Diese Erinnerungen gibt es schon. Schreib nur Neues, nichts, was hier oder im Profil schon steht:",
@@ -137,7 +142,8 @@ Schreib auf Deutsch:
   Wörter, die nach Erkennungsfehlern aussehen, weglassen.`,
 		Topics: []topic{
 			{ID: "hallo", Emoji: "👋", Label: "Hallo", Prompt: "Begrüße das Kind mit seinem Namen und sag etwas Fröhliches."},
-			{ID: "heute", Emoji: "☀️", Label: "Heute", Prompt: "Biete zwei Dinge zur Auswahl an, die laut dem, was du über das Kind weißt, heute passiert sein können, als Entweder-oder-Frage. Frag nicht offen, was es gemacht hat."},
+			{ID: "heute", Emoji: "☀️", Label: "Heute", Prompt: "Wenn die Eltern etwas über heute erzählt haben, biete daraus zwei Dinge als Entweder-oder-Frage mit Bildern an. " +
+				"Sonst zwei Dinge, die laut dem, was du über das Kind weißt, heute passiert sein können. Frag nicht offen, was es gemacht hat."},
 			{ID: "tiere", Emoji: "🐶", Label: "Tiere", Prompt: "Wähle ein Tier, das das Kind kennt oder mag, und mach das Tiergeräusch."},
 			{ID: "essen", Emoji: "🍝", Label: "Essen", Prompt: "Wähle ein Essen, das das Kind mag, und zeig, wie lecker es ist."},
 			{ID: "spielen", Emoji: "⚽", Label: "Spielen", Prompt: "Wähle ein Spiel oder Spielzeug, das das Kind mag."},

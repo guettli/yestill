@@ -35,9 +35,13 @@ func parseMarker(s string) *picture {
 	return p
 }
 
-// stripMarkers removes any picture and choice markers (also misplaced ones) so they are never spoken.
+// unclearRe is the marker the model adds when it did not understand the child.
+var unclearRe = regexp.MustCompile(`\[\[unklar\]\]`)
+
+// stripMarkers removes any picture, choice and unclear markers (also misplaced ones) so they are never spoken.
 func stripMarkers(s string) string {
-	return strings.TrimSpace(markerRe.ReplaceAllString(choicesRe.ReplaceAllString(s, ""), ""))
+	s = unclearRe.ReplaceAllString(choicesRe.ReplaceAllString(s, ""), "")
+	return strings.TrimSpace(markerRe.ReplaceAllString(s, ""))
 }
 
 // markerFilter takes the streamed answer and separates a leading picture marker from the text.

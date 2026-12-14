@@ -47,6 +47,9 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await card.locator("[data-act=approve]").click();
   await expect(admin.locator(".card", { hasText: "Till" })).toContainText("freigeschaltet");
   const card2 = admin.locator(".card", { hasText: "Till" });
+  await card2.locator("[name=todayNote]").fill("Zoo mit Oma.");
+  await card2.locator("[data-act=saveNote]").click();
+  await expect(card2.locator(".noteSaved")).toHaveText("gespeichert");
   await card2.locator("[name=profile]").fill("Hund: Bello");
   await card2.locator("[name=targetWords]").fill("Ball\nBanane");
   await card2.locator("[name=tempo]").selectOption("sehr langsam");
@@ -124,6 +127,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(tillCard.locator(".memories")).toContainText("Hat von einem Ball erzählt.");
   await expect(tillCard.locator("[name=targetWords]")).toHaveValue("Ball\nBanane");
   await expect(tillCard.locator("[name=tempo]")).toHaveValue("sehr langsam");
+  await expect(tillCard.locator("[name=todayNote]")).toHaveValue("Zoo mit Oma.");
 
   // Passkey login works after logout.
   // Logout sits in the parent menu, which opens only on a long press.

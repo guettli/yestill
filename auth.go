@@ -301,7 +301,21 @@ func (a *app) adminUsers(w http.ResponseWriter, r *http.Request, _ *user) {
 		httpError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, users)
+	type adminUser struct {
+		*user
+		TodayNote string `json:"todayNote"`
+	}
+	out := make([]adminUser, 0, len(users))
+	today := dayKey(time.Now())
+	for _, u := range users {
+		note, err := a.db.dayNote(u.ID, today)
+		if err != nil {
+			httpError(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		out = append(out, adminUser{user: u, TodayNote: note})
+	}
+	writeJSON(w, out)
 }
 
 func (a *app) adminUpdateUser(w http.ResponseWriter, r *http.Request, admin *user) {

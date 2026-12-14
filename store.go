@@ -72,6 +72,13 @@ var migrations = []string{
 	 );
 	 CREATE INDEX summaries_user ON summaries(user_id, id);
 	 ALTER TABLE users ADD COLUMN use_memories INTEGER NOT NULL DEFAULT 1;`,
+	`CREATE TABLE day_notes (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		day     TEXT NOT NULL,
+		text    TEXT NOT NULL,
+		PRIMARY KEY (user_id, day)
+	 );
+	 ALTER TABLE transcript ADD COLUMN unclear INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func migrate(db *sql.DB) error {
@@ -378,11 +385,12 @@ type transcriptLine struct {
 	Role      string `json:"role"`
 	Text      string `json:"text"`
 	LatencyMS int64  `json:"latencyMs,omitempty"`
+	Unclear   bool   `json:"unclear,omitempty"` // the AI did not understand this utterance
 }
 
 func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
-	rows, err := s.db.Query(`SELECT ts, role, text, latency_ms FROM (
-		SELECT id, ts, role, text, latency_ms FROM transcript WHERE user_id = ? ORDER BY id DESC LIMIT ?
+	rows, err := s.db.Query(`SELECT ts, role, text, latency_ms, unclear FROM (
+		SELECT id, ts, role, text, latency_ms, unclear FROM transcript WHERE user_id = ? ORDER BY id DESC LIMIT ?
 	) ORDER BY id`, userID, limit)
 	if err != nil {
 		return nil, err
@@ -391,7 +399,7 @@ func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
 	out := []transcriptLine{}
 	for rows.Next() {
 		var l transcriptLine
-		if err := rows.Scan(&l.TS, &l.Role, &l.Text, &l.LatencyMS); err != nil {
+		if err := rows.Scan(&l.TS, &l.Role, &l.Text, &l.LatencyMS, &l.Unclear); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -526,4 +534,36 @@ func (s *store) lastTranscriptTime(userID int64) (time.Time, error) {
 		return time.Time{}, nil
 	}
 	return time.Parse(time.RFC3339, ts.String)
+}
+
+// dayKey is the calendar day in the app's time zone, e.g. "2026-12-15".
+func dayKey(t time.Time) string {
+	return t.In(appLocation).Format("2006-01-02")
+}
+
+// setDayNote stores what the parents tell about a day; an empty text removes it.
+func (s *store) setDayNote(userID int64, day, text string) error {
+	if strings.TrimSpace(text) == "" {
+		_, err := s.db.Exec(`DELETE FROM day_notes WHERE user_id = ? AND day = ?`, userID, day)
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO day_notes(user_id, day, text) VALUES (?, ?, ?)
+		ON CONFLICT(user_id, day) DO UPDATE SET text = excluded.text`, userID, day, strings.TrimSpace(text))
+	return err
+}
+
+func (s *store) dayNote(userID int64, day string) (string, error) {
+	var text string
+	err := s.db.QueryRow(`SELECT text FROM day_notes WHERE user_id = ? AND day = ?`, userID, day).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return text, err
+}
+
+// markLastUtteranceUnclear flags the child's newest utterance as not understood by the AI.
+func (s *store) markLastUtteranceUnclear(userID int64) error {
+	_, err := s.db.Exec(`UPDATE transcript SET unclear = 1 WHERE id =
+		(SELECT MAX(id) FROM transcript WHERE user_id = ? AND role = 'user')`, userID)
+	return err
 }
