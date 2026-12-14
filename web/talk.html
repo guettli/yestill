@@ -15,7 +15,7 @@
 <body>
 <main class="talk-page">
   <div class="topbar">
-    <span class="muted" id="who"></span>
+    <span class="row"><span class="muted" id="who"></span><button id="bye" class="bye" hidden>👋 Tschüss</button></span>
     <!-- Parent menu: opens only on a long press so the child does not log out by accident. -->
     <button id="gear" class="gear" aria-label="Einstellungen (lange drücken)">⚙︎</button>
   </div>
@@ -48,6 +48,12 @@
     <div id="status">Drück auf den Knopf und erzähl mir was!</div>
     </div>
     </div>
+    <section id="byeScreen" class="bye-screen" hidden>
+      <h2>Heute:</h2>
+      <div id="byePictures" class="bye-pictures"></div>
+      <p class="bye-end">Bis bald! 👋</p>
+      <button id="again" class="again" hidden>Nochmal spielen</button>
+    </section>
     <div id="log"></div>
   </div>
 </main>
@@ -80,11 +86,24 @@ function setState(s, text) {
   mic.className = s === "idle" ? "" : s === "starting" ? "listening" : s;
   mic.textContent = { idle: "🎤", starting: "👂", listening: "👂", thinking: "💭", speaking: "🔊" }[s];
   if (text !== undefined) statusEl.textContent = text;
+  try { updateBye(); } catch {} // not yet defined while the page script starts
 }
 
 // The picture of the current topic stays until a new one arrives.
+// Pictures of this conversation, for the goodbye strip ("Heute: 🐶 ⚽ 🍝").
+let sessionPictures = [];
+let childTurns = 0; // spoken turns of the child in this conversation
+let sessionStart = Date.now();
+let lastUserText = "";
+function rememberPicture(emoji, word) {
+  if (!emoji || !word || sessionPictures.some((p) => p.word === word)) return;
+  sessionPictures.push({ emoji, word });
+  if (sessionPictures.length > 5) sessionPictures.shift();
+}
+
 function showPicture(emoji, word) {
   if (!emoji) { $("picture").hidden = true; return; }
+  if (!(turnAbort && turnAbort.goodbye)) rememberPicture(emoji, word);
   $("pictureEmoji").textContent = emoji;
   const w = $("pictureWord");
   w.textContent = word || "";
@@ -126,7 +145,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // Settings from the admin (per child); defaults until /api/me answers.
-const settings = { pauseSeconds: 2.5, waitSeconds: 15, tempo: "langsam" };
+const settings = { pauseSeconds: 2.5, waitSeconds: 15, tempo: "langsam", sessionMinutes: 10 };
 const clipGapMs = () => ({ normal: 200, langsam: 400, "sehr langsam": 650 }[settings.tempo] ?? 400);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -446,7 +465,8 @@ async function sendTurn(fd) {
 
   // One control object per turn, so "Neues Gespräch" or an interruption also reaches the
   // waiting time between the two tries.
-  const ctl = turnAbort = { reset: false, interrupted: false, ac: null, abort() { if (this.ac) this.ac.abort(); } };
+  const ctl = turnAbort = { reset: false, interrupted: false, ac: null, goodbye: fd.has("goodbye"), abort() { if (this.ac) this.ac.abort(); } };
+  lastUserText = "";
   let result;
   for (let attempt = 1; attempt <= 2; attempt++) {
     result = await attemptTurn(fd, ctl);
@@ -458,7 +478,8 @@ async function sendTurn(fd) {
       if (ctl.reset || ctl.interrupted) { result = "aborted"; break; }
     }
   }
-  if (result === "aborted") return;
+  if (result === "aborted") { if (ctl.goodbye) leaveGoodbye(); return; }
+  if (result !== "ok" && ctl.goodbye) leaveGoodbye();
   if (result === "retry") {
     // Still no connection: offer to send the same recording again.
     restoreTopics();
@@ -470,12 +491,64 @@ async function sendTurn(fd) {
     return;
   }
   await playChain;
+  if (turnAbort !== ctl) return; // a newer turn took over
   keepReply();
   if (state !== "speaking" && state !== "thinking") return; // interrupted by the child
+  if (result === "ok" && fd.has("audio") && lastUserText) childTurns++;
   if (result === "failed") { restoreTopics(); setChoicesEnabled(true); setState("idle"); return; }
+  if (ctl.goodbye && result === "ok") { showGoodbye(); return; }
   setState("idle", "Du bist dran!");
   showChoices(pendingChoices, 2500);
   turnCue();
+  updateBye();
+}
+
+// ---- goodbye: a calm, predictable end with today's pictures
+let goodbyeShown = false;
+function updateBye() {
+  const b = $("bye");
+  b.hidden = !(state === "idle" && childTurns >= 2 && !goodbyeShown);
+  // After a while (per child, set by the parents) the button gently suggests a break.
+  // Nothing ends by itself.
+  b.classList.toggle("suggest", settings.sessionMinutes > 0 && Date.now() - sessionStart > settings.sessionMinutes * 60 * 1000);
+}
+function leaveGoodbye() {
+  document.querySelector(".controls").hidden = false;
+  updateBye();
+}
+function showGoodbye() {
+  goodbyeShown = true;
+  setState("idle", "");
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  // "Nochmal spielen" comes later and small: the end should feel like an end.
+  $("again").hidden = true;
+  setTimeout(() => { $("again").hidden = false; }, 30000);
+  const said = {};
+  const box = $("byePictures");
+  box.innerHTML = "";
+  for (const p of sessionPictures) {
+    const b = document.createElement("button");
+    b.className = "choice";
+    b.innerHTML = `<span class="choice-emoji"></span><span class="choice-word"></span>`;
+    b.querySelector(".choice-emoji").textContent = p.emoji;
+    b.querySelector(".choice-word").textContent = p.word;
+    b.onclick = async () => {
+      // The child may name them, but is never asked to: tapping just says the word.
+      try {
+        if (!said[p.word]) {
+          const ev = await api("/api/say", { text: p.word });
+          if (!ev.audio) return;
+          const bytes = Uint8Array.from(atob(ev.audio), (c) => c.charCodeAt(0));
+          said[p.word] = await audioCtx().decodeAudioData(bytes.buffer);
+        }
+        if (currentSource) { try { currentSource.stop(); } catch {} }
+        await playBuffer(said[p.word]);
+      } catch {}
+    };
+    box.appendChild(b);
+  }
+  document.querySelector(".stage").hidden = true;
+  $("byeScreen").hidden = false;
 }
 
 let lastFailedTurn = null;
@@ -539,7 +612,7 @@ async function readEvents(res) {
       if (!line) continue;
       const ev = JSON.parse(line);
       gotEvent = true;
-      if (ev.type === "user") addBubble("user", ev.text || "…");
+      if (ev.type === "user") { addBubble("user", ev.text || "…"); lastUserText = ev.text || ""; }
       if (ev.type === "picture") showPicture(ev.emoji, ev.text);
       if (ev.type === "choices") pendingChoices = ev.choices || null;
       if (ev.type === "echo" && ev.audio) enqueueAudio(ev.audio, false); // the tapped word, as a cue
@@ -571,6 +644,18 @@ mic.onclick = () => {
   }
 };
 $("replay").onclick = replayLast;
+$("bye").onclick = () => {
+  if (state !== "idle") return;
+  audioCtx();
+  $("bye").hidden = true;
+  // During the goodbye the mic is out of reach, so the ritual cannot be broken by accident.
+  document.querySelector(".controls").hidden = true;
+  showChoices(null);
+  const fd = new FormData();
+  fd.append("goodbye", "1");
+  sendTurn(fd);
+};
+$("again").onclick = () => { $("restart").click(); };
 $("resend").onclick = () => {
   if (state !== "idle" || !lastFailedTurn) return;
   audioCtx();
@@ -588,6 +673,14 @@ $("restart").onclick = async () => {
   stopPlayback();
   await api("/api/reset", {}).catch(() => {});
   logEl.innerHTML = "";
+  sessionPictures = [];
+  childTurns = 0;
+  goodbyeShown = false;
+  sessionStart = Date.now();
+  $("bye").hidden = true;
+  $("byeScreen").hidden = true;
+  document.querySelector(".stage").hidden = false;
+  document.querySelector(".controls").hidden = false;
   lastReply = [];
   collecting = null;
   $("picture").hidden = true;
@@ -607,6 +700,7 @@ $("restart").onclick = async () => {
     if (me.pauseSeconds) settings.pauseSeconds = me.pauseSeconds;
     if (me.waitSeconds) settings.waitSeconds = me.waitSeconds;
     if (me.tempo) settings.tempo = me.tempo;
+    if (me.sessionMinutes !== undefined) settings.sessionMinutes = me.sessionMinutes;
     $("adminLink").hidden = !me.isAdmin;
     topics = await api("/api/topics").catch(() => []);
     loadCues();

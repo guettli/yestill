@@ -81,6 +81,7 @@ type app struct {
 	ceremonies *ceremonyStore
 	talk       *talker
 	backoff    *summaryBackoff
+	sayLimit   *rateLimiter
 }
 
 // appLocation is the time zone of the families using the app (TZ, default Europe/Berlin).
@@ -118,6 +119,7 @@ func main() {
 		ceremonies: newCeremonyStore(),
 		talk:       talk,
 		backoff:    newSummaryBackoff(),
+		sayLimit:   newRateLimiter(30, time.Minute),
 	}
 
 	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)
@@ -179,6 +181,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/reset", a.requireApproved(a.reset))
 	mux.HandleFunc("GET /api/topics", a.requireApproved(a.topics))
 	mux.HandleFunc("GET /api/cues", a.requireApproved(a.cues))
+	mux.HandleFunc("POST /api/say", a.requireApproved(a.say))
 
 	mux.HandleFunc("GET /api/admin/users", a.requireAdmin(a.adminUsers))
 	mux.HandleFunc("POST /api/admin/users/{id}", a.requireAdmin(a.adminUpdateUser))

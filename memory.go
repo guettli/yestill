@@ -55,11 +55,16 @@ func (a *app) summarizeUser(ctx context.Context, u *user, quietSince time.Time) 
 	if a.talk.summarizer == nil || !a.backoff.ready(u.ID) {
 		return nil
 	}
+	// One summary per child at a time (the goodbye and the periodic loop may meet).
+	if !a.backoff.start(u.ID) {
+		return nil
+	}
+	defer a.backoff.end(u.ID)
 	latest, err := a.db.lastTranscriptTime(u.ID)
 	if err != nil || latest.IsZero() || latest.After(quietSince) {
 		return err // nothing yet, or the conversation is still going on
 	}
-	lines, lastID, err := a.db.unsummarized(u.ID)
+	lines, lastID, fromID, err := a.db.unsummarized(u.ID)
 	if err != nil || len(lines) == 0 {
 		return err
 	}
@@ -82,7 +87,7 @@ func (a *app) summarizeUser(ctx context.Context, u *user, quietSince time.Time) 
 	}
 	if turns == 0 {
 		// Nothing the child said; just mark it as done.
-		return a.db.addSummary(u.ID, lastID, at, summary{}, 0, "")
+		return a.db.addSummary(u.ID, fromID, lastID, at, summary{}, 0, "")
 	}
 	loc := localeFor(u.Lang)
 	system := loc.SummaryPrompt
@@ -105,26 +110,44 @@ func (a *app) summarizeUser(ctx context.Context, u *user, quietSince time.Time) 
 	if errors.Is(err, errSummaryImpossible) || err != nil && a.backoff.failed(u.ID) {
 		// Give up on these lines for good instead of paying for the same call again and again.
 		log.Printf("summary user=%d: giving up: %v", u.ID, err)
-		return a.db.addSummary(u.ID, lastID, at, summary{ParentNote: loc.SummaryFailed}, -1, "")
+		return a.db.addSummary(u.ID, fromID, lastID, at, summary{ParentNote: loc.SummaryFailed}, -1, "")
 	}
 	if err != nil {
 		return err // retried later with backoff
 	}
 	a.backoff.ok(u.ID)
-	return a.db.addSummary(u.ID, lastID, at, s, turns, longest)
+	return a.db.addSummary(u.ID, fromID, lastID, at, s, turns, longest)
 }
 
 // summaryBackoff spaces out retries after failed summaries: 2, 4, 8 … minutes, then gives up.
 type summaryBackoff struct {
-	mu   sync.Mutex
-	next map[int64]time.Time
-	n    map[int64]int
+	mu      sync.Mutex
+	next    map[int64]time.Time
+	n       map[int64]int
+	running map[int64]bool
+}
+
+// start marks a summary as running for the child; false if one is already running.
+func (b *summaryBackoff) start(id int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.running[id] {
+		return false
+	}
+	b.running[id] = true
+	return true
+}
+
+func (b *summaryBackoff) end(id int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.running, id)
 }
 
 const summaryMaxFailures = 5
 
 func newSummaryBackoff() *summaryBackoff {
-	return &summaryBackoff{next: map[int64]time.Time{}, n: map[int64]int{}}
+	return &summaryBackoff{next: map[int64]time.Time{}, n: map[int64]int{}, running: map[int64]bool{}}
 }
 
 func (b *summaryBackoff) ready(id int64) bool {
