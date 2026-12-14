@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -309,11 +310,7 @@ func (a *app) adminUpdateUser(w http.ResponseWriter, r *http.Request, admin *use
 		httpError(w, "bad id", http.StatusBadRequest)
 		return
 	}
-	var req struct {
-		Approved *bool   `json:"approved"`
-		IsAdmin  *bool   `json:"isAdmin"`
-		Profile  *string `json:"profile"`
-	}
+	var req userUpdate
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpError(w, "bad request", http.StatusBadRequest)
 		return
@@ -326,7 +323,11 @@ func (a *app) adminUpdateUser(w http.ResponseWriter, r *http.Request, admin *use
 		httpError(w, "Profil zu lang (max. 8000 Zeichen).", http.StatusBadRequest)
 		return
 	}
-	if err := a.db.updateUser(id, req.Approved, req.IsAdmin, req.Profile); err != nil {
+	if msg := validateUpdate(req); msg != "" {
+		httpError(w, msg, http.StatusBadRequest)
+		return
+	}
+	if err := a.db.updateUser(id, req); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			httpError(w, "no such user", http.StatusNotFound)
 			return
@@ -358,4 +359,22 @@ func (a *app) firstRegistrationAllowed(token string) bool {
 		return a.cfg.FakeAI
 	}
 	return subtle.ConstantTimeCompare([]byte(token), []byte(a.cfg.AdminSetupToken)) == 1
+}
+
+func validateUpdate(u userUpdate) string {
+	if u.TargetWords != nil && utf8.RuneCountInString(*u.TargetWords) > 2000 {
+		return "Zu viele Zielwörter (max. 2000 Zeichen)."
+	}
+	if u.Tempo != nil {
+		if _, ok := localeFor(defaultLang).Tempos[*u.Tempo]; !ok {
+			return "Unbekanntes Sprechtempo."
+		}
+	}
+	if u.PauseSeconds != nil && (*u.PauseSeconds < 0.5 || *u.PauseSeconds > 8) {
+		return "Pause muss zwischen 0,5 und 8 Sekunden liegen."
+	}
+	if u.WaitSeconds != nil && (*u.WaitSeconds < 3 || *u.WaitSeconds > 40) {
+		return "Wartezeit muss zwischen 3 und 40 Sekunden liegen."
+	}
+	return ""
 }

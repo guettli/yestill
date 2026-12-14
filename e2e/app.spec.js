@@ -47,7 +47,9 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await card.locator("[data-act=approve]").click();
   await expect(admin.locator(".card", { hasText: "Till" })).toContainText("freigeschaltet");
   const card2 = admin.locator(".card", { hasText: "Till" });
-  await card2.locator("textarea").fill("Hund: Bello");
+  await card2.locator("[name=profile]").fill("Hund: Bello");
+  await card2.locator("[name=targetWords]").fill("Ball\nBanane");
+  await card2.locator("[name=tempo]").selectOption("sehr langsam");
   await card2.locator("[data-act=save]").click();
   await expect(card2.locator(".saved")).toHaveText("gespeichert");
 
@@ -62,11 +64,21 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator(".bubble.assistant")).toContainText("Oh, Dall!");
   await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
 
+  // 🔁 plays the last answer again.
+  await expect(kid.locator("#replay")).toBeVisible();
+  const plays = Number(await kid.locator("#mic").getAttribute("data-plays"));
+  expect(plays).toBeGreaterThan(0);
+  await kid.click("#replay");
+  await expect(kid.locator("#mic")).toHaveAttribute("data-plays", String(plays * 2));
+  await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
+
   // The conversation shows up for the admin.
   await admin.reload();
   const tillCard = admin.locator(".card", { hasText: "Till" });
   await tillCard.locator("[data-act=transcript]").click();
   await expect(tillCard.locator(".transcript .bubble.user")).toHaveText("Ich hab einen Dall.");
+  await expect(tillCard.locator("[name=targetWords]")).toHaveValue("Ball\nBanane");
+  await expect(tillCard.locator("[name=tempo]")).toHaveValue("sehr langsam");
 
   // Passkey login works after logout.
   // Logout sits in the parent menu, which opens only on a long press.

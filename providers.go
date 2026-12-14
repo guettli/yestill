@@ -26,8 +26,8 @@ type transcriber interface {
 }
 
 type synthesizer interface {
-	// Synthesize returns audio bytes and their MIME type.
-	Synthesize(ctx context.Context, text string, loc *locale) ([]byte, string, error)
+	// Synthesize speaks text in the style described by voice and returns audio bytes and their MIME type.
+	Synthesize(ctx context.Context, text, voice string) ([]byte, string, error)
 }
 
 type chatTurn struct {
@@ -95,12 +95,12 @@ func (o *openAIAudio) Transcribe(ctx context.Context, audio []byte, filename str
 	return out.Text, nil
 }
 
-func (o *openAIAudio) Synthesize(ctx context.Context, text string, loc *locale) ([]byte, string, error) {
+func (o *openAIAudio) Synthesize(ctx context.Context, text, voice string) ([]byte, string, error) {
 	payload, _ := json.Marshal(map[string]any{
 		"model":           o.ttsModel,
 		"voice":           o.voice,
 		"input":           text,
-		"instructions":    loc.VoiceInstructions,
+		"instructions":    voice,
 		"response_format": "mp3",
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.openai.com/v1/audio/speech", bytes.NewReader(payload))
@@ -196,7 +196,7 @@ func (unconfiguredAI) Transcribe(context.Context, []byte, string, *locale, strin
 	return "", errNotConfigured
 }
 
-func (unconfiguredAI) Synthesize(context.Context, string, *locale) ([]byte, string, error) {
+func (unconfiguredAI) Synthesize(context.Context, string, string) ([]byte, string, error) {
 	return nil, "", errNotConfigured
 }
 
@@ -249,7 +249,7 @@ func (f *fakeAI) Chat(ctx context.Context, req chatRequest, onText func(string))
 	return answer, false, nil
 }
 
-func (f *fakeAI) Synthesize(ctx context.Context, text string, loc *locale) ([]byte, string, error) {
+func (f *fakeAI) Synthesize(ctx context.Context, text, voice string) ([]byte, string, error) {
 	return beepWAV(150 * time.Millisecond), "audio/wav", nil
 }
 

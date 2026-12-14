@@ -144,29 +144,41 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), turnTimeout)
 	defer cancel()
-	hint := loc.STTHint
-	if p := strings.TrimSpace(u.Profile); p != "" {
-		hint += loc.STTNamesHint + firstRunes(p, 600)
-	}
-	userText, err := a.talk.stt.Transcribe(ctx, audio, hdr.Filename, loc, hint)
+	started := time.Now()
+	userText, err := a.talk.transcribe(ctx, u, loc, audio, hdr.Filename)
 	if err != nil {
 		log.Printf("stt: %v", err)
 		send(turnEvent{Type: "error", Text: loc.ErrSTT})
 		return
 	}
-	userText = strings.TrimSpace(userText)
 	send(turnEvent{Type: "user", Text: userText})
 
+	voice := loc.voice(u.Tempo)
 	if userText == "" {
-		a.talk.say(ctx, send, loc, loc.NotHeard)
+		send(a.talk.sayEvent(ctx, voice, loc.NotHeard))
 		send(turnEvent{Type: "done"})
 		return
 	}
-	if err := a.db.addTranscript(u.ID, "user", userText); err != nil {
+	if err := a.db.addTranscript(u.ID, "user", userText, 0); err != nil {
 		log.Printf("transcript: %v", err)
 	}
 
-	answer, err := a.talk.reply(ctx, u, loc, userText, send)
+	mlu, err := a.db.recentUtteranceLength(u.ID, 20)
+	if err != nil {
+		log.Printf("utterance length: %v", err)
+	}
+	req := chatRequest{
+		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu)...),
+		History: a.talk.history(u.ID),
+		User:    userText,
+	}
+	var firstAudio time.Duration
+	answer, err := a.talk.reply(ctx, req, loc, voice, func(ev turnEvent) {
+		if firstAudio == 0 && ev.Type == "say" {
+			firstAudio = time.Since(started)
+		}
+		send(ev)
+	})
 	if err != nil {
 		log.Printf("reply: %v", err)
 		if answer == "" {
@@ -175,21 +187,50 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 		// Part of the answer was already spoken: keep it so the next turn has the right context.
 	}
-	if err := a.db.addTranscript(u.ID, "assistant", answer); err != nil {
+	log.Printf("turn user=%d words=%d first-audio=%s", u.ID, len(strings.Fields(userText)), firstAudio.Round(time.Millisecond))
+	stored := answer
+	if err != nil {
+		stored += " (unterbrochen)" // for the admin: the child may not have heard all of it
+	}
+	if err := a.db.addTranscript(u.ID, "assistant", stored, firstAudio); err != nil {
 		log.Printf("transcript: %v", err)
 	}
 	a.talk.remember(u.ID, chatTurn{User: userText, Assistant: answer})
 	send(turnEvent{Type: "done"})
 }
 
+// transcribe turns the recording into text. Names from the profile help spelling, but the hint
+// asks for a literal transcript so that mispronounced words stay visible to the model.
+func (t *talker) transcribe(ctx context.Context, u *user, loc *locale, audio []byte, filename string) (string, error) {
+	hint := loc.STTHint
+	if p := strings.TrimSpace(u.Profile); p != "" {
+		hint += loc.STTNamesHint + firstRunes(p, 600)
+	}
+	text, err := t.stt.Transcribe(ctx, audio, filename, loc, hint)
+	return strings.TrimSpace(text), err
+}
+
+// childContext returns the per-child system prompt blocks: profile, target words and level.
+func childContext(loc *locale, u *user, mlu float64) []string {
+	var out []string
+	if p := strings.TrimSpace(u.Profile); p != "" {
+		out = append(out, loc.ProfileIntro+p)
+	}
+	var words []string
+	for _, w := range strings.Split(u.TargetWords, "\n") {
+		if w = strings.TrimSpace(w); w != "" {
+			words = append(words, "- "+w)
+		}
+	}
+	if len(words) > 0 {
+		out = append(out, loc.TargetWordsIntro+strings.Join(words, "\n"))
+	}
+	return append(out, loc.levelInstruction(mlu))
+}
+
 // reply streams the chat answer, cuts it into sentences and synthesizes them concurrently while
 // emitting them in order.
-func (t *talker) reply(ctx context.Context, u *user, loc *locale, userText string, send func(turnEvent)) (string, error) {
-	req := chatRequest{System: []string{loc.SystemPrompt}, History: t.history(u.ID), User: userText}
-	if p := strings.TrimSpace(u.Profile); p != "" {
-		req.System = append(req.System, loc.ProfileIntro+p)
-	}
-
+func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice string, send func(turnEvent)) (string, error) {
 	slots := make(chan chan turnEvent, 32)
 	done := make(chan struct{})
 	go func() {
@@ -203,7 +244,7 @@ func (t *talker) reply(ctx context.Context, u *user, loc *locale, userText strin
 		spoken = append(spoken, sentence)
 		slot := make(chan turnEvent, 1)
 		slots <- slot
-		go func() { slot <- t.sayEvent(ctx, loc, sentence) }()
+		go func() { slot <- t.sayEvent(ctx, voice, sentence) }()
 	}
 
 	var pending strings.Builder
@@ -238,23 +279,19 @@ func (t *talker) reply(ctx context.Context, u *user, loc *locale, userText strin
 	return strings.TrimSpace(full), nil
 }
 
-func (t *talker) sayEvent(ctx context.Context, loc *locale, text string) turnEvent {
+func (t *talker) sayEvent(ctx context.Context, voice, text string) turnEvent {
 	select {
 	case t.ttsSlots <- struct{}{}:
 		defer func() { <-t.ttsSlots }()
 	case <-ctx.Done():
 		return turnEvent{Type: "say", Text: text}
 	}
-	audio, mime, err := t.tts.Synthesize(ctx, text, loc)
+	audio, mime, err := t.tts.Synthesize(ctx, text, voice)
 	if err != nil {
 		log.Printf("tts: %v", err)
 		return turnEvent{Type: "say", Text: text}
 	}
 	return turnEvent{Type: "say", Text: text, Audio: base64.StdEncoding.EncodeToString(audio), Mime: mime}
-}
-
-func (t *talker) say(ctx context.Context, send func(turnEvent), loc *locale, text string) {
-	send(t.sayEvent(ctx, loc, text))
 }
 
 // cutSentence returns the first complete sentence in s (ending in . ! or ? followed by whitespace).
