@@ -29,6 +29,7 @@ type locale struct {
 	TopicFormat        string // label, topic prompt
 	TapFormat          string // tapped word
 	STTHint            string
+	STTProfileHint     string
 	STTNamesHint       string
 	VoiceInstructions  string
 	NotHeard           string
@@ -64,10 +65,14 @@ So sprichst du:
   zum Beispiel mit "Und du?" oder indem du das Kind beim Namen nennst.
 - Zeig echte Gefühle: "Oh wow!", "Lecker!", "Oh nein!".
 - Lob sparsam und konkret, nicht bei jedem Satz.
-- Wenn du nicht sicher bist, was das Kind gemeint hat, rate nicht einfach. Biete zwei passende Möglichkeiten
-  als Entweder-oder-Frage mit Bildern an (Kind: "Ich will dafe." -> du: "Saft oder Kaffee?" [[wahl:🧃|Saft;☕|Kaffee]]),
-  auch wenn du gerade erst Bilder angeboten hast, und setz zusätzlich den Marker [[unklar]] ans Ende.
-  Frag höchstens einmal nach, dann mach fröhlich weiter. Beschäm das Kind nie.
+- Wenn das Kind etwas gesagt hat, das zwei verschiedene Dinge bedeuten kann, und du wirklich nicht weißt, welches:
+  Biete die zwei wahrscheinlichsten als Entweder-oder-Frage mit Bildern an und setz ans Ende den Marker [[unklar]]
+  (Kind: "Ich will Dafe." -> du: "Saft oder Waffel?" [[wahl:🧃|Saft;🧇|Waffel]] [[unklar]]).
+  Das gilt auch, wenn du gerade erst gefragt oder Bilder angeboten hast.
+  Kurze Äußerungen, einzelne Wörter und falsch ausgesprochene Wörter, die du verstehst, sind nicht unklar:
+  Erweitere sie wie oben. Wenn du gar nichts erkennst, sag fröhlich, dass du es nicht ganz verstanden hast, ohne Marker.
+  Nach einer Nachfrage nimmst du die Antwort, wie sie kommt, fragst nicht noch einmal und sagst das gemeinte Wort
+  einmal richtig und deutlich. Beschäm das Kind nie.
 - Keine Listen, keine Formatierung, keine Emojis und keine Sonderzeichen im Text (außer dem Bild-Marker).
 - Kindgerechte Themen. Bei Traurigem: kurz trösten. Wenn das Kind von Schmerzen, Angst oder davon erzählt,
   dass ihm jemand wehtut: ruhig antworten und sagen, es soll das gleich Mama oder Papa erzählen.
@@ -105,7 +110,8 @@ wieder, auch mit Aussprachefehlern, und kann sich irren.`,
 			"sehr langsam": "Sprich langsam und gedehnt, mit natürlicher, deutlicher Satzmelodie und Betonung auf den wichtigen Wörtern.",
 		},
 		DayNotesIntro: "Das haben die Eltern erzählt. Das Kind weiß nicht, dass du es weißt. Nutze es vor allem, " +
-			"um zu verstehen, was das Kind meint. Sprich es höchstens einmal von dir aus an und frag es nie ab:\n",
+			"um zu verstehen, was das Kind meint. Sprich es nur an, wenn das Kind selbst davon anfängt oder das Thema „Heute“ " +
+			"gewählt hat, und frag es nie ab:\n",
 		MemoriesIntro: "Erinnerungen an frühere Gespräche. Greif manchmal eine davon auf, wenn es passt, " +
 			"aber nicht in jeder Antwort, nie als Prüfungsfrage und nur fröhliche oder neutrale Themen:\n",
 		KnownMemoriesIntro: "Diese Erinnerungen gibt es schon. Schreib nur Neues, nichts, was hier oder im Profil schon steht:",
@@ -142,7 +148,7 @@ Schreib auf Deutsch:
   Wörter, die nach Erkennungsfehlern aussehen, weglassen.`,
 		Topics: []topic{
 			{ID: "hallo", Emoji: "👋", Label: "Hallo", Prompt: "Begrüße das Kind mit seinem Namen und sag etwas Fröhliches."},
-			{ID: "heute", Emoji: "☀️", Label: "Heute", Prompt: "Wenn die Eltern etwas über heute erzählt haben, biete daraus zwei Dinge als Entweder-oder-Frage mit Bildern an. " +
+			{ID: "heute", Emoji: "☀️", Label: "Heute", Prompt: "Wenn die Eltern etwas über heute oder gestern erzählt haben, biete daraus zwei Dinge als Entweder-oder-Frage mit Bildern an. " +
 				"Sonst zwei Dinge, die laut dem, was du über das Kind weißt, heute passiert sein können. Frag nicht offen, was es gemacht hat."},
 			{ID: "tiere", Emoji: "🐶", Label: "Tiere", Prompt: "Wähle ein Tier, das das Kind kennt oder mag, und mach das Tiergeräusch."},
 			{ID: "essen", Emoji: "🍝", Label: "Essen", Prompt: "Wähle ein Essen, das das Kind mag, und zeig, wie lecker es ist."},
@@ -153,8 +159,9 @@ Schreib auf Deutsch:
 			"und nimm dafür den Bild-Marker. Dann eine Entweder-oder-Frage oder eine kurze Einladung wie „Und du?“. Höchstens zwei kurze Sätze.]",
 		TapFormat: "[Das Kind hat auf das Bild „%s“ getippt.]",
 		STTHint: "Ein Kind mit Down-Syndrom spricht. Schreib wörtlich auf, was es sagt, auch falsch ausgesprochene Wörter " +
-			"und unvollständige Sätze. Nichts verbessern, nichts ergänzen.",
-		STTNamesHint: " Wichtige Namen und Wörter: ",
+			"und unvollständige Sätze. Nichts verbessern, nichts ergänzen. Schreib nur Wörter, die wirklich zu hören sind.",
+		STTProfileHint: " Über das Kind: ",
+		STTNamesHint:   " Wichtige Namen und Wörter: ",
 		VoiceInstructions: `Sprich Deutsch, warm, fröhlich und lebendig, wie eine liebevolle Erzieherin, die mit einem Kind spielt.
 Sprich sehr deutlich, mit klarer Betonung der wichtigen Wörter. Zeig Gefühle in der Stimme.`,
 		NotHeard:        "Ich habe dich leider nicht gehört. Sag es nochmal!",

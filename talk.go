@@ -272,12 +272,20 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 // asks for a literal transcript so that mispronounced words stay visible to the model.
 func (t *talker) transcribe(ctx context.Context, u *user, loc *locale, audio []byte, filename string, days []dayNote) (string, error) {
 	hint := loc.STTHint
-	words := strings.TrimSpace(u.Profile)
+	// Only single nouns and names from the day notes ("Zoo, Oma"): whole sentences in the hint
+	// make the transcriber echo them when the child mumbles.
+	var words []string
 	for _, d := range days {
-		words += " " + d.Text // "Zoo", "Oma": what the child is likely to talk about
+		words = append(words, nounsOf(d.Text)...)
 	}
-	if words = strings.TrimSpace(words); words != "" {
-		hint += loc.STTNamesHint + firstRunes(words, 800)
+	if len(words) > 10 {
+		words = words[:10]
+	}
+	if len(words) > 0 {
+		hint += loc.STTNamesHint + strings.Join(words, ", ") + "."
+	}
+	if p := strings.TrimSpace(u.Profile); p != "" {
+		hint += loc.STTProfileHint + firstRunes(p, 600)
 	}
 	text, err := t.stt.Transcribe(ctx, audio, filename, loc, hint)
 	return strings.TrimSpace(text), err
@@ -385,6 +393,9 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice,
 	var filter markerFilter
 	var pending strings.Builder
 	split := func(text string) {
+		if filter.unclear {
+			res.Unclear = true
+		}
 		if filter.pic != nil && res.Picture == nil {
 			res.Picture = filter.pic
 			sendPicture(filter.pic)
@@ -593,10 +604,32 @@ type dayNote struct {
 	Text string
 }
 
+// nounsOf returns the capitalised words of a German text (nouns and names), without duplicates.
+func nounsOf(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && r != '-' }) {
+		r := []rune(w)
+		if len(r) < 2 || !unicode.IsUpper(r[0]) || seen[w] {
+			continue
+		}
+		seen[w] = true
+		out = append(out, w)
+	}
+	return out
+}
+
+// noonDaysAgo returns noon of the calendar day n days before now, in the app's time zone
+// (noon keeps daylight-saving changes away from the day boundary).
+func noonDaysAgo(now time.Time, n int) time.Time {
+	y, m, d := now.In(appLocation).Date()
+	return time.Date(y, m, d-n, 12, 0, 0, 0, appLocation)
+}
+
 // recentDayNotes returns the parents' notes for yesterday and today, oldest first.
 func (a *app) recentDayNotes(userID int64, now time.Time) []dayNote {
 	var out []dayNote
-	for _, d := range []time.Time{now.AddDate(0, 0, -1), now} {
+	for _, d := range []time.Time{noonDaysAgo(now, 1), noonDaysAgo(now, 0)} {
 		text, err := a.db.dayNote(userID, dayKey(d))
 		if err != nil {
 			log.Printf("day note: %v", err)
@@ -616,13 +649,22 @@ func (a *app) adminSetDayNote(w http.ResponseWriter, r *http.Request, _ *user) {
 		return
 	}
 	var req struct {
-		Text string `json:"text"`
+		Text      string `json:"text"`
+		Yesterday bool   `json:"yesterday"` // edit yesterday's note (e.g. written after midnight)
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || utf8.RuneCountInString(req.Text) > 500 {
 		httpError(w, "Höchstens 500 Zeichen.", http.StatusBadRequest)
 		return
 	}
-	if err := a.db.setDayNote(id, dayKey(time.Now()), req.Text); err != nil {
+	if _, err := a.db.userByID(id); err != nil {
+		httpError(w, "no such user", http.StatusNotFound)
+		return
+	}
+	day := noonDaysAgo(time.Now(), 0)
+	if req.Yesterday {
+		day = noonDaysAgo(time.Now(), 1)
+	}
+	if err := a.db.setDayNote(id, dayKey(day), req.Text); err != nil {
 		httpError(w, "internal error", http.StatusInternalServerError)
 		return
 	}

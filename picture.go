@@ -49,6 +49,7 @@ type markerFilter struct {
 	buf     strings.Builder
 	decided bool
 	pic     *picture
+	unclear bool // the answer started with [[unklar]]
 }
 
 // feed returns text that is ready to be spoken; it holds back the beginning until it knows
@@ -61,6 +62,13 @@ func (f *markerFilter) feed(text string) string {
 	head := strings.TrimLeftFunc(f.buf.String(), func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' })
 	if utf8.RuneCountInString(head) < 2 {
 		return ""
+	}
+	if strings.HasPrefix(head, "[[unklar]]") {
+		// Not a picture marker: note it, drop it and keep looking for the picture marker.
+		f.unclear = true
+		rest := strings.TrimPrefix(head, "[[unklar]]")
+		f.buf.Reset()
+		return f.feed(rest)
 	}
 	if !strings.HasPrefix(head, "[[") || strings.HasPrefix(head, "[[wahl:") {
 		// No leading picture marker (a choice marker is handled sentence by sentence).

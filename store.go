@@ -351,7 +351,7 @@ func (s *store) addTranscript(userID int64, role, text string, latency time.Dura
 // ignoring outliers longer than 12 words (recognition errors, an adult talking). It returns 0 while
 // there are fewer than 5 utterances.
 func (s *store) recentUtteranceLength(userID int64, n int) (float64, error) {
-	rows, err := s.db.Query(`SELECT text FROM transcript WHERE user_id = ? AND role = 'user' ORDER BY id DESC LIMIT ?`, userID, n)
+	rows, err := s.db.Query(`SELECT text FROM transcript WHERE user_id = ? AND role = 'user' AND unclear = 0 ORDER BY id DESC LIMIT ?`, userID, n)
 	if err != nil {
 		return 0, err
 	}

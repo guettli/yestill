@@ -823,8 +823,8 @@ func TestDayNoteGoesIntoPromptAndSpeechHint(t *testing.T) {
 	stt := &hintSTT{hint: &hint}
 	a.talk = newTalker(a.cfg, stt, stt, recordingChat{got: &got})
 	do(t, h, turnRequest(t, []byte("x")), c)
-	if !strings.Contains(hint, "Zoo mit Oma") {
-		t.Fatalf("speech hint: %q", hint)
+	if !strings.Contains(hint, "Zoo, Oma, Elefant") || strings.Contains(hint, "riesig") {
+		t.Fatalf("speech hint must list only nouns: %q", hint)
 	}
 	if sys := strings.Join(got.System, "\n"); !strings.Contains(sys, "- heute: Zoo mit Oma.") {
 		t.Fatalf("prompt: %s", sys)
@@ -848,5 +848,49 @@ func TestUnclearMarkerFlagsUtterance(t *testing.T) {
 	lines, _ := a.db.transcript(u.ID, 10)
 	if len(lines) != 2 || !lines[0].Unclear || lines[1].Unclear {
 		t.Fatalf("transcript: %+v", lines)
+	}
+}
+
+func TestLeadingUnclearMarker(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: "[[unklar]] [[🧃|Saft]] Saft oder Waffel? [[wahl:🧃|Saft;🧇|Waffel]]"})
+	u, c := newUser(t, a, "kid")
+	body := do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String()
+	if strings.Contains(body, "unklar") || !strings.Contains(body, `"type":"picture","text":"Saft","emoji":"🧃"`) {
+		t.Fatalf("events: %s", body)
+	}
+	if lines, _ := a.db.transcript(u.ID, 10); !lines[0].Unclear {
+		t.Fatalf("not flagged: %+v", lines)
+	}
+	// Unclear utterances do not count for the level.
+	for i := 0; i < 5; i++ {
+		_ = a.db.addTranscript(u.ID, "user", "eins", 0)
+	}
+	_ = a.db.markLastUtteranceUnclear(u.ID)
+	if mlu, _ := a.db.recentUtteranceLength(u.ID, 20); mlu != 0 {
+		t.Fatalf("5 clear utterances needed, unclear ones ignored: mlu %v", mlu)
+	}
+}
+
+func TestYesterdayAcrossDaylightSaving(t *testing.T) {
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+	old := appLocation
+	appLocation = berlin
+	defer func() { appLocation = old }()
+	for now, want := range map[time.Time]string{
+		time.Date(2026, 10, 25, 23, 30, 0, 0, berlin): "2026-10-24",
+		time.Date(2026, 3, 30, 0, 30, 0, 0, berlin):   "2026-03-29",
+	} {
+		if got := dayKey(noonDaysAgo(now.UTC(), 1)); got != want {
+			t.Errorf("%v: yesterday %s, want %s", now, got, want)
+		}
+	}
+}
+
+func TestNounsOf(t *testing.T) {
+	got := strings.Join(nounsOf("Zoo mit Oma. Elefant war riesig, Oma lachte. Pommes!"), ",")
+	if got != "Zoo,Oma,Elefant,Pommes" {
+		t.Fatalf("%q", got)
 	}
 }
