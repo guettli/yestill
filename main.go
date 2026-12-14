@@ -183,6 +183,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/users/{id}", a.requireAdmin(a.adminUpdateUser))
 	mux.HandleFunc("GET /api/admin/users/{id}/transcript", a.requireAdmin(a.adminTranscript))
 	mux.HandleFunc("GET /api/admin/users/{id}/memories", a.requireAdmin(a.adminMemories))
+	mux.HandleFunc("POST /api/admin/users/{id}/day-note", a.requireAdmin(a.adminSetDayNote))
 	mux.HandleFunc("POST /api/admin/memories/{id}/delete", a.requireAdmin(a.adminDeleteMemory))
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })

@@ -23,8 +23,7 @@ const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">"
 const profileHint = `Zum Beispiel:
 Name: Max, 9 Jahre. Wohnt mit Mama (Anna), Papa (Tom) und Schwester Lea.
 Hund: Bello. Liebt Feuerwehr, Paw Patrol, Fußball, Nudeln.
-Übt gerade: Laute s und sch, Zwei-Wort-Sätze.
-Heute: war im Schwimmbad.`;
+Übt gerade: Laute s und sch, Zwei-Wort-Sätze.`;
 
 async function load() {
   try {
@@ -48,6 +47,10 @@ function card(u) {
       <button data-act="transcript">Gespräche anzeigen</button>
       <button data-act="memories">Notizen &amp; Erinnerungen</button>
     </div>
+    <label class="muted">Heute erlebt (gilt heute und morgen als „gestern“; hilft der KI zu verstehen, was das Kind meint)</label>
+    <textarea rows="2" name="todayNote" maxlength="500" placeholder="Zoo mit Oma. Elefant war riesig. Pommes gegessen.">${esc(u.todayNote || "")}</textarea>
+    <div class="row" style="margin:6px 0 12px"><button data-act="saveNote">Heute speichern</button><span class="muted noteSaved"></span></div>
+    ${u.yesterdayNote ? `<div class="row muted" style="margin-bottom:12px"><span>Gestern: ${esc(u.yesterdayNote)}</span><button data-act="deleteYesterday">Löschen</button></div>` : ""}
     <label class="muted">Profil (was die KI über das Kind weiß)</label>
     <textarea rows="6" name="profile" placeholder="${esc(profileHint)}">${esc(u.profile || "")}</textarea>
     <label class="muted">Zielwörter (eins pro Zeile, z. B. von der Logopädin). Die KI benutzt sie oft und deutlich, ohne Nachsprechen zu verlangen.</label>
@@ -89,6 +92,16 @@ function card(u) {
       q(".saved").textContent = "gespeichert";
     } catch (e) { $("err").textContent = e.message; }
   };
+  q('[data-act=saveNote]').onclick = async () => {
+    try {
+      await api(`/api/admin/users/${u.id}/day-note`, { text: q("[name=todayNote]").value });
+      q(".noteSaved").textContent = "gespeichert";
+    } catch (e) { $("err").textContent = e.message; }
+  };
+  const delY = q('[data-act=deleteYesterday]');
+  if (delY) delY.onclick = async () => {
+    try { await api(`/api/admin/users/${u.id}/day-note`, { text: "", yesterday: true }); load(); } catch (e) { $("err").textContent = e.message; }
+  };
   q('[data-act=memories]').onclick = () => showMemories(u, q(".memories"));
   q('[data-act=transcript]').onclick = async () => {
     let lines;
@@ -99,7 +112,8 @@ function card(u) {
       const b = document.createElement("div");
       b.className = "bubble " + l.role;
       b.title = new Date(l.ts).toLocaleString();
-      b.textContent = l.text + (l.latencyMs ? `  (${(l.latencyMs / 1000).toFixed(1)} s)` : "");
+      b.textContent = (l.unclear ? "❓ " : "") + l.text + (l.latencyMs ? `  (${(l.latencyMs / 1000).toFixed(1)} s)` : "");
+      if (l.unclear) b.title += " · die KI hat das nicht verstanden";
       t.appendChild(b);
     }
   };

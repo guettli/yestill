@@ -339,13 +339,13 @@ func TestFirstRegistrationFailsClosedWithoutToken(t *testing.T) {
 func TestChildContextHasProfileTargetsAndLevel(t *testing.T) {
 	loc := localeFor("de-DE")
 	u := &user{Profile: "Hund: Bello", TargetWords: "Ball\n\n  Banane \n"}
-	got := strings.Join(childContext(loc, u, 1.6, nil, time.Now()), "\n---\n")
+	got := strings.Join(childContext(loc, u, 1.6, nil, time.Now(), nil), "\n---\n")
 	for _, want := range []string{"Hund: Bello", "- Ball\n- Banane", "1,6 Wörter", "2 bis 3 Wörter"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if got := childContext(loc, &user{}, 0, nil, time.Now()); len(got) != 2 || got[1] != loc.LevelUnknown || !strings.HasPrefix(got[0], "Heute ist") {
+	if got := childContext(loc, &user{}, 0, nil, time.Now(), nil); len(got) != 2 || got[1] != loc.LevelUnknown || !strings.HasPrefix(got[0], "Heute ist") {
 		t.Fatalf("empty child: %q", got)
 	}
 }
@@ -665,12 +665,12 @@ func TestSummaryCreatesMemoriesAndParentNote(t *testing.T) {
 	if len(mems) != 1 || len(sums) != 1 || sums[0].Turns != 2 || sums[0].NewWords != "Ball, Hund" || sums[0].Longest == "" {
 		t.Fatalf("memories %+v summaries %+v", mems, sums)
 	}
-	got := strings.Join(childContext(localeFor("de-DE"), kid, 0, mems, time.Now()), "\n")
+	got := strings.Join(childContext(localeFor("de-DE"), kid, 0, mems, time.Now(), nil), "\n")
 	if !strings.Contains(got, "- heute: Hat von einem Ball erzählt.") {
 		t.Fatalf("memory not in prompt: %s", got)
 	}
 	kid.UseMemories = false
-	if got := strings.Join(childContext(localeFor("de-DE"), kid, 0, mems, time.Now()), "\n"); strings.Contains(got, "Ball") {
+	if got := strings.Join(childContext(localeFor("de-DE"), kid, 0, mems, time.Now(), nil), "\n"); strings.Contains(got, "Ball") {
 		t.Fatalf("memories switched off but in prompt: %s", got)
 	}
 
@@ -791,5 +791,106 @@ func TestChoiceMarkerEdgeCases(t *testing.T) {
 	pics, choices, said = run("Ja oder nein? [[wahl:👍|Ja! ;👎|Nein]] Sag mal.")
 	if strings.Contains(said, "[[") || strings.Contains(said, "]]") {
 		t.Errorf("split marker spoken: %q", said)
+	}
+}
+
+type hintSTT struct {
+	fakeAI
+	hint *string
+}
+
+func (h *hintSTT) Transcribe(ctx context.Context, audio []byte, filename string, loc *locale, hint string) (string, error) {
+	*h.hint = hint
+	return "Elefant groß", nil
+}
+
+func TestDayNoteGoesIntoPromptAndSpeechHint(t *testing.T) {
+	a := testApp(t)
+	h := a.routes()
+	_, adminCookie := newUser(t, a, "papa")
+	kid, c := newUser(t, a, "kid")
+	_ = a.db.updateUser(kid.ID, userUpdate{Approved: ptr(true)})
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/users/2/day-note", strings.NewReader(`{"text":"Zoo mit Oma. Elefant war riesig."}`))
+	if rec := do(t, h, req, adminCookie); rec.Code != http.StatusOK {
+		t.Fatalf("set note: %d %s", rec.Code, rec.Body)
+	}
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/users", nil), adminCookie)
+	if !strings.Contains(rec.Body.String(), `"todayNote":"Zoo mit Oma. Elefant war riesig."`) {
+		t.Fatalf("admin users: %s", rec.Body)
+	}
+	var hint string
+	var got chatRequest
+	stt := &hintSTT{hint: &hint}
+	a.talk = newTalker(a.cfg, stt, stt, recordingChat{got: &got})
+	do(t, h, turnRequest(t, []byte("x")), c)
+	if !strings.Contains(hint, "Zoo, Oma, Elefant") || strings.Contains(hint, "riesig") {
+		t.Fatalf("speech hint must list only nouns: %q", hint)
+	}
+	if sys := strings.Join(got.System, "\n"); !strings.Contains(sys, "- heute: Zoo mit Oma.") {
+		t.Fatalf("prompt: %s", sys)
+	}
+	// An empty note removes it.
+	_ = a.db.setDayNote(kid.ID, dayKey(time.Now()), " ")
+	if note, _ := a.db.dayNote(kid.ID, dayKey(time.Now())); note != "" {
+		t.Fatalf("not removed: %q", note)
+	}
+}
+
+func TestUnclearMarkerFlagsUtterance(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: "[[🧃|Saft]] Saft oder Kaffee? [[wahl:🧃|Saft;☕|Kaffee]] [[unklar]]"})
+	u, c := newUser(t, a, "kid")
+	body := do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String()
+	if strings.Contains(body, "unklar") {
+		t.Fatalf("marker leaked: %s", body)
+	}
+	lines, _ := a.db.transcript(u.ID, 10)
+	if len(lines) != 2 || !lines[0].Unclear || lines[1].Unclear {
+		t.Fatalf("transcript: %+v", lines)
+	}
+}
+
+func TestLeadingUnclearMarker(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: "[[unklar]] [[🧃|Saft]] Saft oder Waffel? [[wahl:🧃|Saft;🧇|Waffel]]"})
+	u, c := newUser(t, a, "kid")
+	body := do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String()
+	if strings.Contains(body, "unklar") || !strings.Contains(body, `"type":"picture","text":"Saft","emoji":"🧃"`) {
+		t.Fatalf("events: %s", body)
+	}
+	if lines, _ := a.db.transcript(u.ID, 10); !lines[0].Unclear {
+		t.Fatalf("not flagged: %+v", lines)
+	}
+	// Unclear utterances do not count for the level.
+	for i := 0; i < 5; i++ {
+		_ = a.db.addTranscript(u.ID, "user", "eins", 0)
+	}
+	_ = a.db.markLastUtteranceUnclear(u.ID)
+	if mlu, _ := a.db.recentUtteranceLength(u.ID, 20); mlu != 0 {
+		t.Fatalf("5 clear utterances needed, unclear ones ignored: mlu %v", mlu)
+	}
+}
+
+func TestYesterdayAcrossDaylightSaving(t *testing.T) {
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+	old := appLocation
+	appLocation = berlin
+	defer func() { appLocation = old }()
+	for now, want := range map[time.Time]string{
+		time.Date(2026, 10, 25, 23, 30, 0, 0, berlin): "2026-10-24",
+		time.Date(2026, 3, 30, 0, 30, 0, 0, berlin):   "2026-03-29",
+	} {
+		if got := dayKey(noonDaysAgo(now.UTC(), 1)); got != want {
+			t.Errorf("%v: yesterday %s, want %s", now, got, want)
+		}
+	}
+}
+
+func TestNounsOf(t *testing.T) {
+	got := strings.Join(nounsOf("Zoo mit Oma. Elefant war riesig, Oma lachte. Pommes!"), ",")
+	if got != "Zoo,Oma,Elefant,Pommes" {
+		t.Fatalf("%q", got)
 	}
 }
