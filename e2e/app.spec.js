@@ -62,6 +62,14 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await kid.click("#mic");
   await expect(kid.locator(".bubble.user")).toHaveText("Ich hab einen Dall.");
   await expect(kid.locator(".bubble.assistant")).toContainText("Oh, Dall!");
+  await expect(kid.locator("#pictureEmoji")).toHaveText("⚽");
+  await expect(kid.locator("#pictureWord")).toHaveText("Ball");
+  if (process.env.SCREENSHOTS) {
+    await kid.screenshot({ path: `${process.env.SCREENSHOTS}/talk-phone.png` });
+    await kid.setViewportSize({ width: 1024, height: 768 });
+    await kid.screenshot({ path: `${process.env.SCREENSHOTS}/talk-tablet.png` });
+    await kid.setViewportSize({ width: 1280, height: 720 });
+  }
   await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
 
   // 🔁 plays the last answer again.

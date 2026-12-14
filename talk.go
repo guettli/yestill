@@ -19,6 +19,7 @@ type turnEvent struct {
 	Text  string `json:"text,omitempty"`  // recognized text or assistant sentence
 	Audio string `json:"audio,omitempty"` // base64 audio for "say"
 	Mime  string `json:"mime,omitempty"`  // MIME type of Audio
+	Emoji string `json:"emoji,omitempty"` // for "picture"; Text holds the written word
 }
 
 type conversation struct {
@@ -173,12 +174,13 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		User:    userText,
 	}
 	var firstAudio time.Duration
-	answer, err := a.talk.reply(ctx, req, loc, voice, func(ev turnEvent) {
+	res, err := a.talk.reply(ctx, req, loc, voice, func(ev turnEvent) {
 		if firstAudio == 0 && ev.Type == "say" {
 			firstAudio = time.Since(started)
 		}
 		send(ev)
 	})
+	answer := res.Spoken
 	if err != nil {
 		log.Printf("reply: %v", err)
 		if answer == "" {
@@ -192,10 +194,18 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if err != nil {
 		stored += " (unterbrochen)" // for the admin: the child may not have heard all of it
 	}
+	if res.Picture != nil {
+		stored = res.Picture.Emoji + " " + stored
+	}
 	if err := a.db.addTranscript(u.ID, "assistant", stored, firstAudio); err != nil {
 		log.Printf("transcript: %v", err)
 	}
-	a.talk.remember(u.ID, chatTurn{User: userText, Assistant: answer})
+	// The history keeps the marker so the model sees its own format and can keep the picture.
+	remembered := answer
+	if res.Picture != nil {
+		remembered = res.Picture.marker() + " " + answer
+	}
+	a.talk.remember(u.ID, chatTurn{User: userText, Assistant: remembered})
 	send(turnEvent{Type: "done"})
 }
 
@@ -228,9 +238,14 @@ func childContext(loc *locale, u *user, mlu float64) []string {
 	return append(out, loc.levelInstruction(mlu))
 }
 
+type replyResult struct {
+	Spoken  string   // the text that was (or is being) spoken, without picture marker
+	Picture *picture // nil if the model sent none
+}
+
 // reply streams the chat answer, cuts it into sentences and synthesizes them concurrently while
-// emitting them in order.
-func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice string, send func(turnEvent)) (string, error) {
+// emitting them in order. A leading picture marker is sent as a "picture" event first.
+func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice string, send func(turnEvent)) (replyResult, error) {
 	slots := make(chan chan turnEvent, 32)
 	done := make(chan struct{})
 	go func() {
@@ -241,14 +256,25 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice 
 	}()
 	var spoken []string
 	emit := func(sentence string) {
+		if sentence = stripMarkers(sentence); sentence == "" {
+			return
+		}
 		spoken = append(spoken, sentence)
 		slot := make(chan turnEvent, 1)
 		slots <- slot
 		go func() { slot <- t.sayEvent(ctx, voice, sentence) }()
 	}
 
+	var res replyResult
+	var filter markerFilter
 	var pending strings.Builder
-	full, refused, err := t.chat.Chat(ctx, req, func(text string) {
+	split := func(text string) {
+		if filter.pic != nil && res.Picture == nil {
+			res.Picture = filter.pic
+			slot := make(chan turnEvent, 1)
+			slot <- turnEvent{Type: "picture", Emoji: filter.pic.Emoji, Text: filter.pic.Word}
+			slots <- slot
+		}
 		pending.WriteString(text)
 		for {
 			s, rest, ok := cutSentence(pending.String())
@@ -259,24 +285,23 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice 
 			pending.Reset()
 			pending.WriteString(rest)
 		}
-	})
-	if err == nil && (refused || strings.TrimSpace(full) == "") {
+	}
+	full, refused, err := t.chat.Chat(ctx, req, func(text string) { split(filter.feed(text)) })
+	split(filter.flush())
+	if err == nil && (refused || len(spoken) == 0 && stripMarkers(pending.String()) == "") {
 		// A refused or empty answer must never end up in the history (an empty assistant turn
 		// would make every following request fail). Redirect the conversation in a friendly way.
-		full = loc.RefusalFallback
 		pending.Reset()
-		emit(full)
+		emit(loc.RefusalFallback)
 	}
 	if s := strings.TrimSpace(pending.String()); s != "" && err == nil {
 		emit(s)
 	}
 	close(slots)
 	<-done
-	if err != nil {
-		// Return what was spoken so far, if anything.
-		return strings.Join(spoken, " "), err
-	}
-	return strings.TrimSpace(full), nil
+	_ = full
+	res.Spoken = strings.Join(spoken, " ")
+	return res, err
 }
 
 func (t *talker) sayEvent(ctx context.Context, voice, text string) turnEvent {

@@ -84,3 +84,9 @@ input, textarea {
 .bubble.assistant { background: #d0ebff; color: #1b1b1b; }
 .gear { font-size: 1.4rem; padding: 6px 12px; opacity: .5; -webkit-touch-callout: none; user-select: none; touch-action: manipulation; }
 .replay { font-size: 2.4rem; width: 84px; height: 84px; border-radius: 50%; padding: 0; touch-action: manipulation; }
+
+/* Picture of the current topic: big emoji with the written word (whole-word reading). */
+#picture { margin: 0; text-align: center; }
+#pictureEmoji { font-size: min(28vh, 42vw); line-height: 1.1; }
+#pictureWord { font-size: min(9vw, 3rem); font-weight: 700; letter-spacing: .04em; }
+#picture:not([hidden]) ~ #mic { width: min(45vw, 180px); height: min(45vw, 180px); font-size: min(20vw, 80px); }
