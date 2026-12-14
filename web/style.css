@@ -119,3 +119,5 @@ input, textarea {
 .choice-emoji { font-size: min(16vw, 12vh, 80px); line-height: 1.1; }
 .choice-word { font-size: 1.4rem; font-weight: 700; }
 .choices.disabled .choice { opacity: .45; pointer-events: none; }
+.resend { font-size: 1.6rem; padding: 16px 28px; border-radius: 20px; background: var(--speak); color: #fff; border: none; }
+body.offline #mic { background: #adb5bd; animation: none; }

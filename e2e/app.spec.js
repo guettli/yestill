@@ -82,6 +82,10 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#choices")).toBeHidden();
   await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
 
+  // Flaky Wi-Fi: the first send fails, the page retries by itself.
+  let failures = 1;
+  await kid.route("**/api/turn", (route) => (failures-- > 0 ? route.abort("failed") : route.continue()));
+
   // Child talks: tap to start, tap to stop.
   await kid.click("#mic");
   await expect(kid.locator("#mic")).toHaveClass(/listening/);
@@ -103,6 +107,21 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   }
   await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
 
+  await kid.unroute("**/api/turn");
+
+  // No connection at all: after two tries a big button sends the same recording again.
+  await kid.route("**/api/turn", (route) => route.abort("failed"));
+  await kid.click("#mic");
+  await expect(kid.locator("#mic")).toHaveClass(/listening/);
+  await kid.waitForTimeout(800);
+  await kid.click("#mic");
+  await expect(kid.locator("#resend")).toBeVisible({ timeout: 15_000 });
+  await kid.unroute("**/api/turn");
+  await kid.click("#resend");
+  await expect(kid.locator(".bubble.user").last()).toHaveText("Der Hund heißt Bello.");
+  await expect(kid.locator("#resend")).toBeHidden();
+  await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
+
   // 🔁 plays the last answer again.
   await expect(kid.locator("#replay")).toBeVisible();
   const plays = Number(await kid.locator("#mic").getAttribute("data-plays"));
@@ -116,7 +135,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await admin.reload();
   const tillCard = admin.locator(".card", { hasText: "Till" });
   await tillCard.locator("[data-act=transcript]").click();
-  await expect(tillCard.locator(".transcript .bubble.user")).toHaveText("Ich hab einen Dall.");
+  await expect(tillCard.locator(".transcript .bubble.user")).toHaveText(["Ich hab einen Dall.", "Der Hund heißt Bello."]);
   await expect(tillCard.locator(".transcript .bubble.tap")).toHaveText(["👋 Hallo", "Hunde"]);
 
   // About a second after the conversation the summary for the parents appears.

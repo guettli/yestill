@@ -47,8 +47,11 @@ type talker struct {
 
 	ttsSlots chan struct{} // limits concurrent TTS requests per process
 
-	mu    sync.Mutex
-	convs map[int64]*conversation
+	mu       sync.Mutex
+	convs    map[int64]*conversation
+	cueCache map[cueKey]turnEvent
+	inflight map[int64]*inflightTurn
+	stored   map[int64]string // turn id of the last stored child utterance
 }
 
 func newTalker(cfg config, stt transcriber, tts synthesizer, chat chatter) *talker {
@@ -57,6 +60,9 @@ func newTalker(cfg config, stt transcriber, tts synthesizer, chat chatter) *talk
 		cfg: cfg, stt: stt, tts: tts, chat: chat, summarizer: sum,
 		ttsSlots: make(chan struct{}, 8),
 		convs:    map[int64]*conversation{},
+		cueCache: map[cueKey]turnEvent{},
+		inflight: map[int64]*inflightTurn{},
+		stored:   map[int64]string{},
 	}
 }
 
@@ -142,7 +148,21 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		httpError(w, msg, http.StatusBadRequest)
 		return
 	}
-	if in.newConversation {
+	// One turn per child at a time: a new turn (e.g. a resend while the first try is still running
+	// on a half-open connection) cancels the old one and waits for it to finish.
+	ctx, cancel := context.WithTimeout(r.Context(), turnTimeout)
+	defer cancel()
+	finish := a.talk.beginTurn(u.ID, cancel)
+	defer finish()
+
+	// A resent turn (the answer to the first try got lost) replaces the earlier one.
+	turnID := firstRunes(r.FormValue("turn_id"), 64)
+	resent := turnID != "" && a.talk.isLastTurn(u.ID, turnID)
+	if resent {
+		a.talk.dropLastTurn(u.ID)
+	}
+	storedBefore := turnID != "" && a.talk.storedTurn(u.ID) == turnID
+	if in.newConversation && !resent {
 		a.talk.forget(u.ID) // a topic card starts a new conversation
 	}
 	if in.tapped != "" {
@@ -169,8 +189,6 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), turnTimeout)
-	defer cancel()
 	started := time.Now()
 	days := a.recentDayNotes(u.ID, time.Now())
 	userText, role, modelText := in.shown, "tap", in.model
@@ -195,8 +213,11 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		send(turnEvent{Type: "done"})
 		return
 	}
-	if err := a.db.addTranscript(u.ID, role, userText, 0); err != nil {
-		log.Printf("transcript: %v", err)
+	if !resent && !storedBefore {
+		if err := a.db.addTranscript(u.ID, role, userText, 0); err != nil {
+			log.Printf("transcript: %v", err)
+		}
+		a.talk.setStoredTurn(u.ID, turnID)
 	}
 
 	mlu, err := a.db.recentUtteranceLength(u.ID, 20)
@@ -263,7 +284,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if res.Choices != nil {
 		remembered += " " + choicesMarker(res.Choices)
 	}
-	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered})
+	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered, ID: turnID})
 	a.talk.setChoices(u.ID, res.Choices)
 	send(turnEvent{Type: "done"})
 }
@@ -669,4 +690,91 @@ func (a *app) adminSetDayNote(w http.ResponseWriter, r *http.Request, _ *user) {
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// isLastTurn reports whether id is the id of the last remembered turn.
+func (t *talker) isLastTurn(userID int64, id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := t.convs[userID]
+	return c != nil && len(c.turns) > 0 && c.turns[len(c.turns)-1].ID == id
+}
+
+func (t *talker) dropLastTurn(userID int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if c := t.convs[userID]; c != nil && len(c.turns) > 0 {
+		c.turns = c.turns[:len(c.turns)-1]
+		c.choices = nil
+	}
+}
+
+type inflightTurn struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// beginTurn makes the new turn the only one running for this child: a turn still in flight is
+// cancelled and awaited (bounded). The returned func must be called when the turn ends.
+func (t *talker) beginTurn(userID int64, cancel context.CancelFunc) func() {
+	me := &inflightTurn{cancel: cancel, done: make(chan struct{})}
+	t.mu.Lock()
+	old := t.inflight[userID]
+	t.inflight[userID] = me
+	t.mu.Unlock()
+	if old != nil {
+		old.cancel()
+		select {
+		case <-old.done:
+		case <-time.After(10 * time.Second):
+			log.Printf("turn user=%d: previous turn did not stop in time", userID)
+		}
+	}
+	return func() {
+		t.mu.Lock()
+		if t.inflight[userID] == me {
+			delete(t.inflight, userID)
+		}
+		t.mu.Unlock()
+		close(me.done)
+	}
+}
+
+// storedTurn is the id of the last turn whose child utterance is already in the transcript.
+func (t *talker) storedTurn(userID int64) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.stored[userID]
+}
+
+func (t *talker) setStoredTurn(userID int64, id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.stored[userID] = id
+}
+
+type cueKey struct{ voice, text string }
+
+// cues returns the locale's short messages as audio in the child's voice (cached).
+func (a *app) cues(w http.ResponseWriter, r *http.Request, u *user) {
+	loc := localeFor(u.Lang)
+	voice := loc.voice(u.Tempo)
+	out := map[string]turnEvent{}
+	for name, text := range loc.Cues {
+		key := cueKey{voice, text}
+		a.talk.mu.Lock()
+		ev, ok := a.talk.cueCache[key]
+		a.talk.mu.Unlock()
+		if !ok {
+			ev = a.talk.sayEvent(r.Context(), voice, text)
+			if ev.Audio == "" {
+				continue // TTS failed; the page falls back to the browser voice
+			}
+			a.talk.mu.Lock()
+			a.talk.cueCache[key] = ev
+			a.talk.mu.Unlock()
+		}
+		out[name] = ev
+	}
+	writeJSON(w, out)
 }

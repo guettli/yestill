@@ -44,6 +44,7 @@
     <div class="controls">
     <button id="mic" aria-label="Sprechen">🎤</button>
     <button id="replay" class="replay" aria-label="Nochmal hören" hidden>🔁</button>
+    <button id="resend" class="resend" hidden>📨 Nochmal schicken</button>
     <div id="status">Drück auf den Knopf und erzähl mir was!</div>
     </div>
     </div>
@@ -224,6 +225,8 @@ async function startListening() {
   if (state === "starting" || state === "listening") return;
   setState("starting");
   showTopics(false);
+  $("resend").hidden = true;
+  lastFailedTurn = null;
   setChoicesEnabled(false);
   audioCtx();
   keepAwake();
@@ -291,6 +294,45 @@ function stopListening() {
 }
 
 let turnAbort = null;
+let gotEvent = false;
+
+// ---- short spoken cues in the app's own voice, loaded once so they also work offline
+const cues = {};
+const cueFallback = {
+  retry: "Moment, ich versuche es nochmal.",
+  giveup: "Das Internet ist gerade weg. Drück gleich auf den Brief.",
+  again: "Sag es bitte nochmal!",
+  error: "Oh, das hat nicht geklappt.",
+  offline: "Kurz warten. Das Internet ist gerade weg.",
+};
+async function loadCues() {
+  try {
+    const data = await api("/api/cues");
+    for (const [name, c] of Object.entries(data)) cues[name] = c.audio;
+  } catch {}
+}
+async function playCue(name) {
+  try {
+    if (!cues[name]) throw new Error("no cue");
+    const bytes = Uint8Array.from(atob(cues[name]), (c) => c.charCodeAt(0));
+    await playBuffer(await audioCtx().decodeAudioData(bytes.buffer));
+  } catch {
+    speakLocal(cueFallback[name] || cueFallback.error);
+  }
+}
+
+// ---- offline: a hint, and a waiting recording is sent as soon as the connection is back.
+// The mic stays usable (navigator.onLine is not always right); a real failure decides.
+function updateOnline() {
+  const off = !navigator.onLine;
+  document.body.classList.toggle("offline", off);
+  if (off && state === "idle") statusEl.textContent = "📶 Kein Internet. Kurz warten …";
+  if (off || state !== "idle") return;
+  if (statusEl.textContent.startsWith("📶")) statusEl.textContent = "Du bist dran!";
+  if (lastFailedTurn) $("resend").click();
+}
+window.addEventListener("online", updateOnline);
+window.addEventListener("offline", updateOnline);
 
 // The child may interrupt the AI by tapping the mic or a picture.
 function interruptPlayback() {
@@ -391,51 +433,94 @@ function restoreTopics() {
   if (!logEl.querySelector(".bubble.assistant")) showTopics(true);
 }
 
+// sendTurn sends one turn. The recording is kept: if the network fails before anything came back,
+// it is sent again automatically once, then the child (or a parent) can resend it with one tap,
+// so the child never has to say it again.
 async function sendTurn(fd) {
   showTopics(false);
   setChoicesEnabled(false);
+  $("resend").hidden = true;
   pendingChoices = null;
+  if (!fd.has("turn_id")) fd.append("turn_id", newTurnId());
   setState("thinking", "Ich denke nach …");
 
-  const ac = turnAbort = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 60000);
-  let failed = false;
-  collecting = [];
-  played = 0;
-  try {
-    const res = await fetch("/api/turn", { method: "POST", body: fd, signal: ac.signal });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 401) { location.href = "/"; return; }
-      failed = true;
-      restoreTopics();
-      setChoicesEnabled(true);
-      setState("idle", res.status === 429 && data.error ? data.error : "Da ist etwas schiefgegangen.");
-      speakLocal(res.status === 429 && data.error ? data.error : "Oh, da hat etwas nicht geklappt.");
-      return;
+  // One control object per turn, so "Neues Gespräch" or an interruption also reaches the
+  // waiting time between the two tries.
+  const ctl = turnAbort = { reset: false, interrupted: false, ac: null, abort() { if (this.ac) this.ac.abort(); } };
+  let result;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    result = await attemptTurn(fd, ctl);
+    if (result !== "retry") break;
+    if (attempt === 1) {
+      setState("thinking", "Einen Moment …");
+      playCue("retry");
+      await sleep(1500);
+      if (ctl.reset || ctl.interrupted) { result = "aborted"; break; }
     }
-    failed = await readEvents(res);
-  } catch (e) {
-    if (e.name === "AbortError" && (ac.reset || ac.interrupted)) {
-      keepReply(); // what was heard so far can still be replayed
-      return;
-    }
-    console.error(e);
+  }
+  if (result === "aborted") return;
+  if (result === "retry") {
+    // Still no connection: offer to send the same recording again.
     restoreTopics();
     setChoicesEnabled(true);
-    setState("idle", "Keine Verbindung. Nochmal versuchen?");
-    speakLocal("Oh, das hat nicht geklappt. Nochmal!");
+    setState("idle", "Kurz warten … dann hier drücken:");
+    lastFailedTurn = fd;
+    $("resend").hidden = false;
+    playCue("giveup");
     return;
-  } finally {
-    clearTimeout(timer);
   }
   await playChain;
   keepReply();
   if (state !== "speaking" && state !== "thinking") return; // interrupted by the child
-  if (failed) { restoreTopics(); setChoicesEnabled(true); setState("idle"); return; }
+  if (result === "failed") { restoreTopics(); setChoicesEnabled(true); setState("idle"); return; }
   setState("idle", "Du bist dran!");
   showChoices(pendingChoices, 2500);
   turnCue();
+}
+
+let lastFailedTurn = null;
+function newTurnId() {
+  try { return crypto.randomUUID(); } catch { return String(Date.now()) + Math.random(); }
+}
+
+// attemptTurn returns "ok", "failed" (the server answered with an error), "retry" (nothing came
+// back: network, timeout or server error) or "aborted" (reset or interrupted by the child).
+async function attemptTurn(fd, ctl) {
+  const ac = ctl.ac = new AbortController();
+  // Give up on this try if nothing came back within 25 s; a running answer may take longer.
+  const firstEvent = setTimeout(() => { if (!gotEvent) ac.abort(); }, 25000);
+  const timer = setTimeout(() => ac.abort(), 90000);
+  collecting = [];
+  played = 0;
+  gotEvent = false;
+  try {
+    const res = await fetch("/api/turn", { method: "POST", body: fd, signal: ac.signal });
+    if (res.status === 401) { location.href = "/"; return "aborted"; }
+    if (res.status >= 500) return "retry";
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      restoreTopics();
+      setChoicesEnabled(true);
+      const limit = res.status === 429 && data.error;
+      setState("idle", limit ? data.error : "Da ist etwas schiefgegangen.");
+      if (limit) speakLocal(data.error); else playCue("again");
+      return "failed";
+    }
+    return (await readEvents(res)) ? "failed" : "ok";
+  } catch (e) {
+    if (e.name === "AbortError" && (ctl.reset || ctl.interrupted)) {
+      keepReply(); // what was heard so far can still be replayed
+      return "aborted";
+    }
+    console.error(e);
+    // Never send again once the answer has started: the child already heard part of it.
+    if (!gotEvent) return "retry";
+    playChain.then(() => playCue("error")); // after what was already said
+    return "failed";
+  } finally {
+    clearTimeout(firstEvent);
+    clearTimeout(timer);
+  }
 }
 
 // readEvents consumes the NDJSON stream. Returns true if the server reported an error.
@@ -453,6 +538,7 @@ async function readEvents(res) {
       buf = buf.slice(nl + 1);
       if (!line) continue;
       const ev = JSON.parse(line);
+      gotEvent = true;
       if (ev.type === "user") addBubble("user", ev.text || "…");
       if (ev.type === "picture") showPicture(ev.emoji, ev.text);
       if (ev.type === "choices") pendingChoices = ev.choices || null;
@@ -467,7 +553,7 @@ async function readEvents(res) {
       if (ev.type === "error") {
         failed = true;
         statusEl.textContent = ev.text;
-        speakLocal("Oh, das hat nicht geklappt. Nochmal!");
+        playChain.then(() => playCue("again"));
       }
     }
   }
@@ -485,9 +571,18 @@ mic.onclick = () => {
   }
 };
 $("replay").onclick = replayLast;
+$("resend").onclick = () => {
+  if (state !== "idle" || !lastFailedTurn) return;
+  audioCtx();
+  const fd = lastFailedTurn;
+  lastFailedTurn = null;
+  sendTurn(fd);
+};
 
 $("restart").onclick = async () => {
   if (turnAbort) { turnAbort.reset = true; turnAbort.abort(); }
+  lastFailedTurn = null;
+  $("resend").hidden = true;
   stopListening();
   releaseMic();
   stopPlayback();
@@ -514,6 +609,8 @@ $("restart").onclick = async () => {
     if (me.tempo) settings.tempo = me.tempo;
     $("adminLink").hidden = !me.isAdmin;
     topics = await api("/api/topics").catch(() => []);
+    loadCues();
+    updateOnline();
     if (!logEl.childElementCount) showTopics(true);
   } catch { location.href = "/"; }
 })();
