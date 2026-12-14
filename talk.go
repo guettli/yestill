@@ -52,6 +52,7 @@ type talker struct {
 	cueCache map[cueKey]turnEvent
 	inflight map[int64]*inflightTurn
 	stored   map[int64]string // turn id of the last stored child utterance
+	goodbyes map[int64]string // turn id of the last goodbye
 }
 
 func newTalker(cfg config, stt transcriber, tts synthesizer, chat chatter) *talker {
@@ -63,6 +64,7 @@ func newTalker(cfg config, stt transcriber, tts synthesizer, chat chatter) *talk
 		cueCache: map[cueKey]turnEvent{},
 		inflight: map[int64]*inflightTurn{},
 		stored:   map[int64]string{},
+		goodbyes: map[int64]string{},
 	}
 }
 
@@ -120,16 +122,6 @@ func (a *app) reset(w http.ResponseWriter, r *http.Request, u *user) {
 // while later sentences are still being generated.
 func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	loc := localeFor(u.Lang)
-	n, err := a.db.turnsToday(u.ID)
-	if err != nil {
-		httpError(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	if n >= a.cfg.MaxTurnsPerDay {
-		httpError(w, loc.ErrDailyLimit, http.StatusTooManyRequests)
-		return
-	}
-
 	r.Body = http.MaxBytesReader(w, r.Body, 15<<20)
 	// The body is capped above, so keep everything in memory (no temp files on a read-only root).
 	if err := r.ParseMultipartForm(16 << 20); err != nil {
@@ -146,6 +138,16 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	in, msg := a.turnInput(r, loc)
 	if msg != "" {
 		httpError(w, msg, http.StatusBadRequest)
+		return
+	}
+	n, err := a.db.turnsToday(u.ID)
+	if err != nil {
+		httpError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	// Saying goodbye always works, also at the daily limit.
+	if n >= a.cfg.MaxTurnsPerDay && !in.goodbye {
+		httpError(w, loc.ErrDailyLimit, http.StatusTooManyRequests)
 		return
 	}
 	// One turn per child at a time: a new turn (e.g. a resend while the first try is still running
@@ -234,21 +236,29 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		History: a.talk.history(u.ID),
 		User:    modelText,
 	}
+	if in.goodbye {
+		if turnID != "" && a.talk.goodbyeDone(u.ID, turnID) {
+			// The goodbye was already said (its answer got lost): no second call, no second summary.
+			send(a.talk.sayEvent(ctx, voice, loc.GoodbyeShort))
+			send(turnEvent{Type: "done"})
+			return
+		}
+		if len(req.History) == 0 {
+			req.User = loc.GoodbyeEmpty.Prompt // nothing to recall: don't let the model invent things
+		}
+	}
 	var echo string
 	if in.tapped != "" {
 		// The tapped word is spoken first as a cue (not as part of the answer).
 		echo = in.tapped
 	}
 	var firstAudio time.Duration
-	res, err := a.talk.reply(ctx, req, loc, voice, echo, func(ev turnEvent) {
+	res, err := a.talk.reply(ctx, req, loc, voice, echo, in.goodbye, func(ev turnEvent) {
 		if firstAudio == 0 && ev.Type == "say" {
 			firstAudio = time.Since(started)
 		}
 		send(ev)
 	})
-	if in.goodbye {
-		res.Choices = nil // no new question at the end
-	}
 	answer := res.Spoken
 	if err != nil {
 		log.Printf("reply: %v", err)
@@ -292,6 +302,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	send(turnEvent{Type: "done"})
 	if in.goodbye {
 		// The conversation is over: start the next one fresh and write the parents' note now.
+		a.talk.setGoodbyeDone(u.ID, turnID)
 		a.talk.forget(u.ID)
 		go func() {
 			if err := a.summarizeUser(context.Background(), u, time.Now().Add(time.Second)); err != nil {
@@ -366,7 +377,7 @@ type replyResult struct {
 
 // reply streams the chat answer, cuts it into sentences and synthesizes them concurrently while
 // emitting them in order. A leading picture marker is sent as a "picture" event first.
-func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice, echo string, send func(turnEvent)) (replyResult, error) {
+func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice, echo string, noChoices bool, send func(turnEvent)) (replyResult, error) {
 	slots := make(chan chan turnEvent, 32)
 	done := make(chan struct{})
 	go func() {
@@ -400,7 +411,7 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice,
 		if unclearRe.MatchString(sentence) {
 			res.Unclear = true
 		}
-		if cs := parseChoices(sentence); cs != nil && res.Choices == nil && echo == "" {
+		if cs := parseChoices(sentence); cs != nil && res.Choices == nil && echo == "" && !noChoices {
 			// No choices on the answer to a tap: speech stays the first channel.
 			res.Choices = cs
 			slot := make(chan turnEvent, 1)
@@ -805,6 +816,38 @@ func (a *app) say(w http.ResponseWriter, r *http.Request, u *user) {
 		httpError(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	if !a.sayLimit.allow(strconv.FormatInt(u.ID, 10)) {
+		httpError(w, "too many requests", http.StatusTooManyRequests)
+		return
+	}
 	loc := localeFor(u.Lang)
-	writeJSON(w, a.talk.sayEvent(r.Context(), loc.voice(u.Tempo), strings.TrimSpace(req.Text)))
+	key := cueKey{loc.voice(u.Tempo), strings.TrimSpace(req.Text)}
+	a.talk.mu.Lock()
+	ev, ok := a.talk.cueCache[key]
+	a.talk.mu.Unlock()
+	if !ok {
+		ev = a.talk.sayEvent(r.Context(), key.voice, key.text)
+		if ev.Audio != "" {
+			a.talk.mu.Lock()
+			if len(a.talk.cueCache) > 500 {
+				a.talk.cueCache = map[cueKey]turnEvent{} // simple bound
+			}
+			a.talk.cueCache[key] = ev
+			a.talk.mu.Unlock()
+		}
+	}
+	writeJSON(w, ev)
+}
+
+// goodbyeDone reports whether the goodbye with this turn id was already handled.
+func (t *talker) goodbyeDone(userID int64, id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.goodbyes[userID] == id
+}
+
+func (t *talker) setGoodbyeDone(userID int64, id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.goodbyes[userID] = id
 }

@@ -79,6 +79,7 @@ var migrations = []string{
 		PRIMARY KEY (user_id, day)
 	 );
 	 ALTER TABLE transcript ADD COLUMN unclear INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE users ADD COLUMN session_minutes INTEGER NOT NULL DEFAULT 10;`,
 }
 
 func migrate(db *sql.DB) error {
@@ -111,14 +112,15 @@ type store struct {
 }
 
 type user struct {
-	ID          int64  `json:"id"`
-	Handle      []byte `json:"-"`
-	Name        string `json:"name"`
-	Approved    bool   `json:"approved"`
-	IsAdmin     bool   `json:"isAdmin"`
-	Profile     string `json:"profile"`
-	Lang        string `json:"lang"`
-	UseMemories bool   `json:"useMemories"` // memories of earlier conversations go into the prompt
+	ID             int64  `json:"id"`
+	Handle         []byte `json:"-"`
+	Name           string `json:"name"`
+	Approved       bool   `json:"approved"`
+	IsAdmin        bool   `json:"isAdmin"`
+	Profile        string `json:"profile"`
+	Lang           string `json:"lang"`
+	UseMemories    bool   `json:"useMemories"`    // memories of earlier conversations go into the prompt
+	SessionMinutes int    `json:"sessionMinutes"` // after this, the goodbye button is highlighted (0 = never)
 	// Per-child settings, edited by an admin.
 	TargetWords  string    `json:"targetWords"`  // one word or short phrase per line
 	Tempo        string    `json:"tempo"`        // speaking tempo of the voice, see tempos
@@ -201,12 +203,12 @@ func (s *store) updateCredential(userID int64, cred *webauthn.Credential) error 
 	return err
 }
 
-const userCols = `id, handle, name, approved, is_admin, profile, lang, use_memories, target_words, tempo, pause_seconds, wait_seconds, created_at`
+const userCols = `id, handle, name, approved, is_admin, profile, lang, use_memories, session_minutes, target_words, tempo, pause_seconds, wait_seconds, created_at`
 
 func scanUser(row interface{ Scan(...any) error }) (*user, error) {
 	u := &user{}
 	var created string
-	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &u.Lang, &u.UseMemories, &u.TargetWords, &u.Tempo, &u.PauseSeconds, &u.WaitSeconds, &created); err != nil {
+	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &u.Lang, &u.UseMemories, &u.SessionMinutes, &u.TargetWords, &u.Tempo, &u.PauseSeconds, &u.WaitSeconds, &created); err != nil {
 		return nil, err
 	}
 	u.CreatedAt, _ = time.Parse(time.RFC3339, created)
@@ -265,14 +267,15 @@ func (s *store) listUsers() ([]*user, error) {
 
 // userUpdate holds the fields an admin may change; nil means unchanged.
 type userUpdate struct {
-	Approved     *bool    `json:"approved"`
-	IsAdmin      *bool    `json:"isAdmin"`
-	Profile      *string  `json:"profile"`
-	TargetWords  *string  `json:"targetWords"`
-	Tempo        *string  `json:"tempo"`
-	PauseSeconds *float64 `json:"pauseSeconds"`
-	WaitSeconds  *float64 `json:"waitSeconds"`
-	UseMemories  *bool    `json:"useMemories"`
+	Approved       *bool    `json:"approved"`
+	IsAdmin        *bool    `json:"isAdmin"`
+	Profile        *string  `json:"profile"`
+	TargetWords    *string  `json:"targetWords"`
+	Tempo          *string  `json:"tempo"`
+	PauseSeconds   *float64 `json:"pauseSeconds"`
+	WaitSeconds    *float64 `json:"waitSeconds"`
+	UseMemories    *bool    `json:"useMemories"`
+	SessionMinutes *int     `json:"sessionMinutes"`
 }
 
 // updateUser applies upd. Returns sql.ErrNoRows for unknown ids.
@@ -285,8 +288,9 @@ func (s *store) updateUser(id int64, upd userUpdate) error {
 		tempo         = COALESCE(?, tempo),
 		pause_seconds = COALESCE(?, pause_seconds),
 		wait_seconds  = COALESCE(?, wait_seconds),
-		use_memories  = COALESCE(?, use_memories)
-		WHERE id = ?`, upd.Approved, upd.IsAdmin, upd.Profile, upd.TargetWords, upd.Tempo, upd.PauseSeconds, upd.WaitSeconds, upd.UseMemories, id)
+		use_memories  = COALESCE(?, use_memories),
+		session_minutes = COALESCE(?, session_minutes)
+		WHERE id = ?`, upd.Approved, upd.IsAdmin, upd.Profile, upd.TargetWords, upd.Tempo, upd.PauseSeconds, upd.WaitSeconds, upd.UseMemories, upd.SessionMinutes, id)
 	if err != nil {
 		return err
 	}
@@ -429,15 +433,16 @@ type summaryRow struct {
 	Longest    string `json:"longest"`
 }
 
-// unsummarized returns the transcript lines after the last summary and the id of the last line.
-func (s *store) unsummarized(userID int64) ([]transcriptLine, int64, error) {
+// unsummarized returns the transcript lines after the last summary, the id of the last line and
+// the progress mark it started from (for addSummary).
+func (s *store) unsummarized(userID int64) ([]transcriptLine, int64, int64, error) {
 	var upto int64
 	if err := s.db.QueryRow(`SELECT COALESCE(MAX(upto_id), 0) FROM summaries WHERE user_id = ?`, userID).Scan(&upto); err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	rows, err := s.db.Query(`SELECT id, ts, role, text FROM transcript WHERE user_id = ? AND id > ? ORDER BY id LIMIT 400`, userID, upto)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer rows.Close()
 	var out []transcriptLine
@@ -445,15 +450,15 @@ func (s *store) unsummarized(userID int64) ([]transcriptLine, int64, error) {
 	for rows.Next() {
 		var l transcriptLine
 		if err := rows.Scan(&last, &l.TS, &l.Role, &l.Text); err != nil {
-			return nil, 0, err
+			return nil, 0, 0, err
 		}
 		out = append(out, l)
 	}
-	return out, last, rows.Err()
+	return out, last, upto, rows.Err()
 }
 
 // addSummary stores a summary covering the transcript up to uptoID; at is the conversation time.
-func (s *store) addSummary(userID, uptoID int64, at string, sum summary, turns int, longest string) error {
+func (s *store) addSummary(userID, fromID, uptoID int64, at string, sum summary, turns int, longest string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -463,8 +468,8 @@ func (s *store) addSummary(userID, uptoID int64, at string, sum summary, turns i
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(upto_id), 0) FROM summaries WHERE user_id = ?`, userID).Scan(&done); err != nil {
 		return err
 	}
-	if done >= uptoID {
-		return nil // someone else was faster
+	if done != fromID || done >= uptoID {
+		return nil // someone else summarized (part of) these lines meanwhile
 	}
 	ts := at
 	for _, m := range sum.Memories {

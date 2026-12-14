@@ -64,6 +64,9 @@ function card(u) {
       <label class="muted">Pause bis Ende der Aufnahme (s)
         <input name="pauseSeconds" type="number" min="0.5" max="8" step="0.5" value="${u.pauseSeconds}" style="width:90px">
       </label>
+      <label class="muted">Tschüss-Knopf hervorheben nach (min, 0 = nie)
+        <input name="sessionMinutes" type="number" min="0" max="120" step="1" value="${u.sessionMinutes}" style="width:90px">
+      </label>
       <label class="muted">Wartezeit bis zum ersten Wort (s)
         <input name="waitSeconds" type="number" min="3" max="40" step="1" value="${u.waitSeconds}" style="width:90px">
       </label>
@@ -88,6 +91,7 @@ function card(u) {
         pauseSeconds: parseFloat(q("[name=pauseSeconds]").value),
         waitSeconds: parseFloat(q("[name=waitSeconds]").value),
         useMemories: q("[name=useMemories]").checked,
+        sessionMinutes: parseInt(q("[name=sessionMinutes]").value, 10),
       });
       q(".saved").textContent = "gespeichert";
     } catch (e) { $("err").textContent = e.message; }

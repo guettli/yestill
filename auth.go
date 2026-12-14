@@ -393,6 +393,9 @@ func validateUpdate(u userUpdate) string {
 	if u.PauseSeconds != nil && (*u.PauseSeconds < 0.5 || *u.PauseSeconds > 8) {
 		return "Pause muss zwischen 0,5 und 8 Sekunden liegen."
 	}
+	if u.SessionMinutes != nil && (*u.SessionMinutes < 0 || *u.SessionMinutes > 120) {
+		return "Übungszeit muss zwischen 0 und 120 Minuten liegen."
+	}
 	if u.WaitSeconds != nil && (*u.WaitSeconds < 3 || *u.WaitSeconds > 40) {
 		return "Wartezeit muss zwischen 3 und 40 Sekunden liegen."
 	}

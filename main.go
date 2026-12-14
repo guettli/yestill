@@ -81,6 +81,7 @@ type app struct {
 	ceremonies *ceremonyStore
 	talk       *talker
 	backoff    *summaryBackoff
+	sayLimit   *rateLimiter
 }
 
 // appLocation is the time zone of the families using the app (TZ, default Europe/Berlin).
@@ -118,6 +119,7 @@ func main() {
 		ceremonies: newCeremonyStore(),
 		talk:       talk,
 		backoff:    newSummaryBackoff(),
+		sayLimit:   newRateLimiter(30, time.Minute),
 	}
 
 	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)

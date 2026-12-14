@@ -131,7 +131,10 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   const before = Number(await kid.locator("#mic").getAttribute("data-plays"));
   await kid.locator("#byePictures .choice", { hasText: "Ball" }).click();
   await expect(kid.locator("#mic")).toHaveAttribute("data-plays", String(before + 1));
-  await kid.click("#again");
+  // "Nochmal spielen" only appears after a while; a parent can start a new conversation at once.
+  await expect(kid.locator("#again")).toBeHidden();
+  await kid.locator("#gear").click({ delay: 1200 });
+  await kid.click("#restart");
   await expect(kid.locator("#topics")).toBeVisible();
   await expect(kid.locator("#byeScreen")).toBeHidden();
 
