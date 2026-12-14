@@ -2,25 +2,68 @@
 
 *Yes, you can speak, Till.*
 
-Ein Gesprächspartner zum Sprechen-Üben für Kinder, z. B. mit Down-Syndrom.
-Das Kind drückt einen großen Knopf, erzählt etwas, und eine KI antwortet lebendig und
-passend zu dem, was es gesagt hat. Undeutliche Wörter werden nicht korrigiert, sondern
-in der Antwort beiläufig richtig vorgesprochen.
+Ein Gesprächspartner zum Sprechen-Üben für Kinder, z. B. mit Down-Syndrom. Das Kind drückt
+einen großen Knopf, erzählt etwas, und eine KI antwortet lebendig und passend zu dem, was es
+gesagt hat. Web-App ohne App-Store: ein Go-Binary, SQLite, Passkey-Anmeldung, Freischaltung
+durch einen Admin (die Eltern).
 
-Web-App, kein App-Store. Ein Go-Binary, SQLite, Passkey-Anmeldung, Freischaltung durch Admin.
+Live: <https://yestill.relaxandplay.de/> (Deployment über
+[guettli/gitops](https://github.com/guettli/gitops), `k8s/plain/vps/yestill`).
+
+## Was das Kind erlebt
+
+- **Großer Sprechknopf.** Antippen, erzählen. Die Aufnahme endet nach einer Pause (pro Kind
+  einstellbar). Wer nichts sagt, wird nicht gedrängt: der Knopf geht einfach wieder zurück.
+- **Antworten wie von einer guten Logopädin:** kurz, etwas länger als die Sätze des Kindes,
+  meist ein Kommentar statt einer Frage, falsche Wörter werden nie korrigiert, sondern richtig
+  vorgesprochen („Ich hab ein Dall.“ → „Oh, ein Ball!“), Äußerungen werden um ein Wort erweitert.
+- **Bild und Wort:** Zu jeder Antwort ein großes Emoji mit dem geschriebenen Wort (visuelle
+  Unterstützung, Ganzwortlesen).
+- **Themenkarten** zum Start (👋 Hallo, ☀️ Heute, 🐶 Tiere, 🍝 Essen, ⚽ Spielen, 🏠 Familie).
+- **Bildauswahl** bei Entweder-oder-Fragen: sagen oder antippen. Ein angetipptes Wort wird
+  vorgesprochen.
+- **🔁 Nochmal hören**, ein leiser Ton „du bist dran“, Unterbrechen durch Antippen.
+- **Elternmenü** nur per langem Druck auf ⚙︎ (damit sich das Kind nicht abmeldet).
+
+## Was die Eltern (Admins) einstellen
+
+Unter `/admin.html` pro Kind:
+
+- **Profil:** Familie, Haustiere, Lieblingsthemen, was heute war. Macht die Antworten persönlich.
+- **Zielwörter** (z. B. von der Logopädin): Die KI benutzt sie, wenn sie passen, ohne
+  Nachsprechen zu verlangen.
+- **Sprechtempo** der Stimme, **Pause** bis Ende der Aufnahme, **Wartezeit** bis zum ersten Wort.
+- **Erinnerungen** an frühere Gespräche an/aus. Etwa 10 Minuten nach einem Gespräch entsteht eine
+  **Notiz für die Eltern** (worüber gesprochen wurde, Idee für die nächsten Tage, Wörter aus dem
+  Gespräch) und es werden Erinnerungen gespeichert, die die KI später aufgreifen kann. Heikle
+  Themen landen nur in der Elternnotiz. Erinnerungen lassen sich löschen.
+- **Gespräche** nachlesen, mit der Zeit bis zur ersten Antwort.
+
+## Erste Einrichtung
+
+1. Den Einrichtungs-Code (`ADMIN_SETUP_TOKEN`) bereithalten. Ohne ihn kann niemand den ersten
+   Benutzer anlegen.
+2. Auf dem eigenen Gerät öffnen, Namen eingeben, unter „Einrichtungs-Code“ den Code eintragen,
+   registrieren (Passkey). Das ist der Admin.
+3. Auf dem Tablet des Kindes öffnen, mit dem Namen des Kindes registrieren. Im Admin-Bereich
+   freischalten und das Profil ausfüllen.
+4. Auf dem iPad „Zum Home-Bildschirm“ wählen (Vollbild-App). Achtung: Die Home-Bildschirm-App
+   hat eigene Cookies, dort einmal mit dem Passkey anmelden. Tipp: „Geführter Zugriff“ in den
+   iPad-Einstellungen hält das Kind in der App.
 
 ## Ablauf pro Gesprächsrunde
 
 ```
 Browser (MediaRecorder, Pausenerkennung)
-  └─ POST /api/turn (Audio)
-       ├─ Speech-to-Text  (OpenAI gpt-4o-transcribe, Profil als Hinweis für Namen)
-       ├─ Claude          (Streaming, System-Prompt + Profil des Kindes + Gesprächsverlauf)
+  └─ POST /api/turn (Audio, Themenkarte oder angetipptes Bild)
+       ├─ Speech-to-Text  (OpenAI gpt-4o-transcribe, möglichst wörtlich)
+       ├─ Claude          (Streaming; System-Prompt + Profil, Erinnerungen, Zielwörter, Satzlänge)
+       │    └─ [[🐶|Hund]] Bild-Marker und [[wahl:…]] Auswahl-Marker werden herausgefiltert
        ├─ Satzweise Text-to-Speech (OpenAI gpt-4o-mini-tts, parallel, Reihenfolge bleibt)
-       └─ NDJSON-Stream zurück: erster Satz spielt, während der Rest noch erzeugt wird
+       └─ NDJSON-Stream: user, picture, say (Audio), choices, done
 ```
 
-## Starten
+## Entwickeln
 
 ```bash
 cp .env.example .env   # Keys eintragen
@@ -28,63 +71,41 @@ set -a; . ./.env; set +a
 go run .
 ```
 
-Dann <http://localhost:8080> öffnen. **Der erste registrierte Benutzer wird Admin** und ist sofort
-freigeschaltet. Alle weiteren warten, bis ein Admin sie unter `/admin.html` freischaltet.
+Ohne API-Keys: `FAKE_AI=1 go run .` (Fake-Spracherkennung und -KI, statt Stimme ein Piepton,
+erster Benutzer ohne Einrichtungs-Code).
 
-Im Admin-Bereich pro Kind ein **Profil** pflegen (Familie, Haustiere, Lieblingsthemen, was es
-gerade übt, was heute passiert ist). Das macht die Antworten konkret und persönlich.
-
-Ohne API-Keys ausprobieren: `FAKE_AI=1 go run .` – dann antworten Fake-Spracherkennung und
-Fake-KI, und statt einer Stimme kommt ein kurzer Piepton.
-
-## Tests
+### Tests
 
 ```bash
-go test -race ./...                 # Handler-Tests mit Fake-KI
+go test -race ./...
 cd e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
 
-Die E2E-Tests starten den Server mit `FAKE_AI=1` und nutzen einen virtuellen Passkey-Authenticator
-und Chromes Fake-Mikrofon. CI führt beides für jeden PR aus.
+Die E2E-Tests starten den Server mit `FAKE_AI=1` und nutzen einen virtuellen
+Passkey-Authenticator und Chromes Fake-Mikrofon. CI führt beides für jeden PR aus; ein Merge
+auf `main` baut das Image `ghcr.io/guettli/yestill:v<Datum>`, Renovate in gitops rollt es aus.
 
-## Sprachen
+### Sprachen
 
-Alles Sprachabhängige (Prompt, Stimme, Meldungen) steckt in `lang.go` (`locales`). Jeder Benutzer
-hat eine Sprache (`users.lang`, Standard `de-DE`). Eine neue Sprache = ein neuer Eintrag in `locales`.
+Alles Sprachabhängige (Prompts, Themenkarten, Stimme, Meldungen) steckt in `lang.go`
+(`locales`). Jeder Benutzer hat eine Sprache (`users.lang`, Standard `de-DE`). Eine neue
+Sprache ist ein neuer Eintrag in `locales`.
 
-## Produktion
-
-Passkeys und Mikrofon brauchen HTTPS. Z. B. mit Caddy davor:
-
-```
-sprechen.example.de {
-    reverse_proxy localhost:8080
-}
-```
-
-und `RP_ID=sprechen.example.de`, `RP_ORIGIN=https://sprechen.example.de`.
-
-## Einstellungen
+## Einstellungen (Umgebung)
 
 Siehe `.env.example`. Wichtig:
 
-- `CLAUDE_MODEL` (Standard `claude-opus-5-5`, Effort `low` für schnelle Antworten)
-- `TTS_VOICE` (OpenAI-Stimme, z. B. `coral`, `nova`, `shimmer`)
-- `MAX_TURNS_PER_DAY` Kostenbremse pro Benutzer
-
-Auf der Sprech-Seite lässt sich die **Pause bis Ende** (1–5 s) einstellen: So lange darf das Kind
-schweigen, bevor die Aufnahme endet. Kinder, die langsam sprechen, brauchen eher 3–4 s.
+- `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`; ohne sie startet der Server, aber Gespräche melden einen Fehler
+- `ADMIN_SETUP_TOKEN` Code für den ersten (Admin-)Benutzer
+- `RP_ID`, `RP_ORIGIN` müssen zur URL passen (Passkeys)
+- `CLAUDE_MODEL` (Standard `claude-opus-5-5`, Effort `low`)
+- `TTS_VOICE` (OpenAI-Stimme, z. B. `coral`)
+- `MAX_TURNS_PER_DAY` Kostenbremse pro Kind
+- `TZ` (Standard `Europe/Berlin`), `SUMMARY_IDLE_SECONDS` (Standard 600)
 
 ## Datenschutz
 
 Audio geht an OpenAI (Spracherkennung, Sprachausgabe), Text an Anthropic. Aufnahmen werden
-nicht gespeichert, nur das erkannte Transkript in der lokalen SQLite-Datenbank.
-Für Kinderstimmen (Gesundheitsdaten nach DSGVO Art. 9) Datenaufbewahrung und
+nicht gespeichert, nur Transkripte, Zusammenfassungen und Erinnerungen in der lokalen
+SQLite-Datenbank. Für Kinderstimmen (Gesundheitsdaten nach DSGVO Art. 9) Datenaufbewahrung und
 Auftragsverarbeitung bei den Anbietern prüfen.
-
-## Nächste Schritte
-
-- ZIPA (wie in Phoneme Party) im Browser mitlaufen lassen: Laute erkennen, mit der erwarteten
-  Lautschrift der gemeinten Wörter vergleichen, Lautfehler im Admin-Bereich auswerten und
-  optional als Hinweis an Claude geben („sprich das Wort Ball beiläufig deutlich vor").
-- Zusammenfassung vergangener Gespräche ins Profil übernehmen („gestern vom Zoo erzählt").
