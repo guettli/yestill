@@ -40,6 +40,7 @@
       <figcaption id="pictureWord"></figcaption>
     </figure>
     <div id="topics" class="topics" hidden></div>
+    <div id="choices" class="choices" hidden></div>
     <div class="controls">
     <button id="mic" aria-label="Sprechen">🎤</button>
     <button id="replay" class="replay" aria-label="Nochmal hören" hidden>🔁</button>
@@ -223,6 +224,7 @@ async function startListening() {
   if (state === "starting" || state === "listening") return;
   setState("starting");
   showTopics(false);
+  showChoices(null);
   audioCtx();
   keepAwake();
   stopPlayback();
@@ -338,6 +340,31 @@ function showTopics(show) {
   box.hidden = !show || !topics.length;
 }
 
+// ---- picture choices for either-or questions: the child may say or tap the answer
+let pendingChoices = null;
+function showChoices(cs) {
+  const box = $("choices");
+  box.innerHTML = "";
+  for (const c of cs || []) {
+    const b = document.createElement("button");
+    b.className = "choice";
+    b.innerHTML = `<span class="choice-emoji"></span><span class="choice-word"></span>`;
+    b.querySelector(".choice-emoji").textContent = c.emoji;
+    b.querySelector(".choice-word").textContent = c.word;
+    b.onclick = () => {
+      if (state !== "idle") return;
+      audioCtx();
+      keepAwake();
+      showChoices(null);
+      const fd = new FormData();
+      fd.append("tap", c.word);
+      sendTurn(fd);
+    };
+    box.appendChild(b);
+  }
+  box.hidden = !box.childElementCount;
+}
+
 // After a failed first turn the cards come back, so the child is not left with only the mic.
 function restoreTopics() {
   if (!logEl.querySelector(".bubble.assistant")) showTopics(true);
@@ -345,6 +372,8 @@ function restoreTopics() {
 
 async function sendTurn(fd) {
   showTopics(false);
+  showChoices(null);
+  pendingChoices = null;
   setState("thinking", "Ich denke nach …");
 
   const ac = turnAbort = new AbortController();
@@ -382,6 +411,7 @@ async function sendTurn(fd) {
   if (state !== "speaking" && state !== "thinking") return; // interrupted by the child
   if (failed) { restoreTopics(); setState("idle"); return; }
   setState("idle", "Du bist dran!");
+  showChoices(pendingChoices);
   turnCue();
 }
 
@@ -402,6 +432,7 @@ async function readEvents(res) {
       const ev = JSON.parse(line);
       if (ev.type === "user") addBubble("user", ev.text || "…");
       if (ev.type === "picture") showPicture(ev.emoji, ev.text);
+      if (ev.type === "choices") pendingChoices = ev.choices || null;
       if (ev.type === "say") {
         assistantText += (assistantText ? " " : "") + ev.text;
         if (!assistantBubble) assistantBubble = addBubble("assistant", assistantText);
@@ -444,6 +475,7 @@ $("restart").onclick = async () => {
   lastReply = [];
   collecting = null;
   $("picture").hidden = true;
+  showChoices(null);
   showTopics(true);
   $("replay").hidden = true;
   $("parentMenu").hidden = true;

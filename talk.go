@@ -18,14 +18,21 @@ import (
 )
 
 type turnEvent struct {
-	Type  string `json:"type"`            // "user", "say", "error", "done"
-	Text  string `json:"text,omitempty"`  // recognized text or assistant sentence
-	Audio string `json:"audio,omitempty"` // base64 audio for "say"
-	Mime  string `json:"mime,omitempty"`  // MIME type of Audio
-	Emoji string `json:"emoji,omitempty"` // for "picture"; Text holds the written word
+	Type    string     `json:"type"`              // "user", "say", "error", "done"
+	Text    string     `json:"text,omitempty"`    // recognized text or assistant sentence
+	Audio   string     `json:"audio,omitempty"`   // base64 audio for "say"
+	Mime    string     `json:"mime,omitempty"`    // MIME type of Audio
+	Emoji   string     `json:"emoji,omitempty"`   // for "picture"; Text holds the written word
+	Choices []choiceEv `json:"choices,omitempty"` // for "choices"
+}
+
+type choiceEv struct {
+	Emoji string `json:"emoji"`
+	Word  string `json:"word"`
 }
 
 type conversation struct {
+	choices  []picture // offered with the last answer
 	turns    []chatTurn
 	lastUsed time.Time
 }
@@ -137,6 +144,10 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if in.newConversation {
 		a.talk.forget(u.ID) // a topic card starts a new conversation
 	}
+	if in.tapped != "" && !a.talk.offered(u.ID, in.tapped) {
+		httpError(w, "not a choice", http.StatusBadRequest)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
@@ -169,6 +180,10 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	send(turnEvent{Type: "user", Text: userText})
 
 	voice := loc.voice(u.Tempo)
+	if in.tapped != "" {
+		// Say the tapped word aloud: the child hears the model of the word it chose.
+		send(a.talk.sayEvent(ctx, voice, in.tapped))
+	}
 	if userText == "" {
 		send(a.talk.sayEvent(ctx, voice, loc.NotHeard))
 		send(turnEvent{Type: "done"})
@@ -228,7 +243,11 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if pic != nil {
 		remembered = pic.marker() + " " + answer
 	}
+	if res.Choices != nil {
+		remembered += " " + choicesMarker(res.Choices)
+	}
 	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered})
+	a.talk.setChoices(u.ID, res.Choices)
 	send(turnEvent{Type: "done"})
 }
 
@@ -271,6 +290,7 @@ type replyResult struct {
 	Spoken   string   // the text that was (or is being) spoken, without picture marker
 	Picture  *picture // nil if the model sent none
 	Fallback bool     // the answer was replaced by the friendly fallback
+	Choices  []picture
 }
 
 // reply streams the chat answer, cuts it into sentences and synthesizes them concurrently while
@@ -296,6 +316,16 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice 
 	}
 	var spoken []string
 	emit := func(sentence string) {
+		if cs := parseChoices(sentence); cs != nil && res.Choices == nil {
+			res.Choices = cs
+			ev := turnEvent{Type: "choices"}
+			for _, c := range cs {
+				ev.Choices = append(ev.Choices, choiceEv{Emoji: c.Emoji, Word: c.Word})
+			}
+			slot := make(chan turnEvent, 1)
+			slot <- ev
+			slots <- slot
+		}
 		if res.Picture == nil {
 			// The model may put the marker later than asked; still show it.
 			if p := parseMarker(sentence); p != nil {
@@ -337,6 +367,12 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice 
 		// would make every following request fail). Redirect the conversation in a friendly way.
 		pending.Reset()
 		res.Fallback = true
+		if res.Choices != nil {
+			res.Choices = nil
+			slot := make(chan turnEvent, 1)
+			slot <- turnEvent{Type: "choices"} // clear
+			slots <- slot
+		}
 		if res.Picture != nil {
 			// Never leave the picture of a refused topic on screen or in the history.
 			res.Picture = nil
@@ -410,6 +446,7 @@ type turnInput struct {
 	shown           string // what the child "said", for the transcript and the bubble
 	model           string // what the model gets as the user message
 	newConversation bool
+	tapped          string // a picture choice the child tapped
 }
 
 func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
@@ -424,7 +461,7 @@ func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
 		if !validTap(word) {
 			return turnInput{}, "invalid tap"
 		}
-		return turnInput{shown: word, model: fmt.Sprintf(loc.TapFormat, word)}, ""
+		return turnInput{shown: word, model: fmt.Sprintf(loc.TapFormat, word), tapped: word}, ""
 	}
 	file, hdr, err := r.FormFile("audio")
 	if err != nil {
@@ -454,4 +491,29 @@ func validTap(s string) bool {
 		}
 	}
 	return true
+}
+
+// setChoices remembers the picture choices offered with the last answer.
+func (t *talker) setChoices(userID int64, cs []picture) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if c := t.convs[userID]; c != nil {
+		c.choices = cs
+	}
+}
+
+// offered reports whether word is one of the last offered choices.
+func (t *talker) offered(userID int64, word string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := t.convs[userID]
+	if c == nil {
+		return false
+	}
+	for _, p := range c.choices {
+		if strings.EqualFold(p.Word, word) {
+			return true
+		}
+	}
+	return false
 }

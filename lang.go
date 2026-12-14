@@ -76,6 +76,10 @@ Format jeder Antwort: Zuerst ein Bild-Marker [[Emoji|Wort]], dann dein gesproche
 - Solange das Thema gleich bleibt, nimm denselben Marker.
 - Das Wort kommt auch in deinem gesprochenen Text vor.
 - Das Kind sieht Bild und Wort groß auf dem Bildschirm. Der Marker wird nicht vorgelesen.
+- Wenn du eine Entweder-oder-Frage stellst, setz ganz ans Ende einen Auswahl-Marker mit genau den Möglichkeiten,
+  zum Beispiel: Ist der Elefant groß oder klein? [[wahl:🐘|groß;🐭|klein]]
+  Jede Möglichkeit ist ein Emoji und ein Wort. Das Kind kann antworten oder auf ein Bild tippen.
+  Wenn das Kind auf ein Bild getippt hat, freu dich und sag das Wort noch einmal in einem kurzen Satz.
 
 Text in eckigen Klammern in der Eingabe ist ein Hinweis der App, nicht etwas, das das Kind gesagt hat.
 Folge ihm, aber erwähne ihn nicht.

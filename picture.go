@@ -35,9 +35,9 @@ func parseMarker(s string) *picture {
 	return p
 }
 
-// stripMarkers removes any markers (also misplaced ones) so they are never spoken.
+// stripMarkers removes any picture and choice markers (also misplaced ones) so they are never spoken.
 func stripMarkers(s string) string {
-	return strings.TrimSpace(markerRe.ReplaceAllString(s, ""))
+	return strings.TrimSpace(markerRe.ReplaceAllString(choicesRe.ReplaceAllString(s, ""), ""))
 }
 
 // markerFilter takes the streamed answer and separates a leading picture marker from the text.
@@ -82,4 +82,34 @@ func (f *markerFilter) flush() string {
 	}
 	f.decided = true
 	return f.buf.String()
+}
+
+// For an either-or question the model adds a choice marker like [[wahl:🐘|Elefant;🐭|Maus]].
+// The child can answer by speaking or by tapping one of the pictures (supports speech, like AAC).
+
+var choicesRe = regexp.MustCompile(`\[\[wahl:([^\[\]]{1,160})\]\]`)
+
+func parseChoices(s string) []picture {
+	m := choicesRe.FindStringSubmatch(s)
+	if m == nil {
+		return nil
+	}
+	var out []picture
+	for _, part := range strings.Split(m[1], ";") {
+		if p := parseMarker("[[" + strings.TrimSpace(part) + "]]"); p != nil && validTap(p.Word) {
+			out = append(out, *p)
+		}
+	}
+	if len(out) < 2 || len(out) > 3 {
+		return nil
+	}
+	return out
+}
+
+func choicesMarker(cs []picture) string {
+	parts := make([]string, len(cs))
+	for i, c := range cs {
+		parts[i] = c.Emoji + "|" + c.Word
+	}
+	return "[[wahl:" + strings.Join(parts, ";") + "]]"
 }

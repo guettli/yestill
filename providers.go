@@ -235,8 +235,13 @@ func (f *fakeAI) Transcribe(ctx context.Context, audio []byte, filename string, 
 }
 
 func (f *fakeAI) Chat(ctx context.Context, req chatRequest, onText func(string)) (string, bool, error) {
+	if strings.HasPrefix(req.User, "[Das Kind hat auf das Bild") {
+		answer := "[[🐶|Hund]] Ja, Hunde! Ein Hund macht wau."
+		onText(answer)
+		return answer, false, nil
+	}
 	if strings.HasPrefix(req.User, "[") {
-		answer := "[[👋|Hallo]] Hallo! Magst du Hunde oder Katzen?"
+		answer := "[[👋|Hallo]] Hallo! Magst du Hunde oder Katzen? [[wahl:🐶|Hunde;🐱|Katzen]]"
 		onText(answer)
 		return answer, false, nil
 	}
