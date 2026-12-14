@@ -894,3 +894,49 @@ func TestNounsOf(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestResentTurnReplacesTheFirst(t *testing.T) {
+	a := testApp(t)
+	u, c := newUser(t, a, "kid")
+	send := func() {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		fw, _ := mw.CreateFormFile("audio", "turn.webm")
+		_, _ = fw.Write([]byte("x"))
+		_ = mw.WriteField("turn_id", "abc-1")
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/turn", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		if rec := do(t, a.routes(), req, c); rec.Code != http.StatusOK {
+			t.Fatalf("turn: %d", rec.Code)
+		}
+	}
+	send()
+	send() // the answer to the first try got lost, the page sends it again
+	if h := a.talk.history(u.ID); len(h) != 1 {
+		t.Fatalf("history: %+v", h)
+	}
+	n := 0
+	lines, _ := a.db.transcript(u.ID, 10)
+	for _, l := range lines {
+		if l.Role == "user" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("child utterance stored %d times: %+v", n, lines)
+	}
+}
+
+func TestCuesAreSpokenInTheAppVoice(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	rec := do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/cues", nil), c)
+	var cues map[string]turnEvent
+	if err := json.Unmarshal(rec.Body.Bytes(), &cues); err != nil {
+		t.Fatal(err)
+	}
+	if cues["error"].Audio == "" || cues["offline"].Audio == "" {
+		t.Fatalf("cues: %s", rec.Body)
+	}
+}

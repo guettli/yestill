@@ -47,8 +47,9 @@ type talker struct {
 
 	ttsSlots chan struct{} // limits concurrent TTS requests per process
 
-	mu    sync.Mutex
-	convs map[int64]*conversation
+	mu       sync.Mutex
+	convs    map[int64]*conversation
+	cueCache map[cueKey]turnEvent
 }
 
 func newTalker(cfg config, stt transcriber, tts synthesizer, chat chatter) *talker {
@@ -57,6 +58,7 @@ func newTalker(cfg config, stt transcriber, tts synthesizer, chat chatter) *talk
 		cfg: cfg, stt: stt, tts: tts, chat: chat, summarizer: sum,
 		ttsSlots: make(chan struct{}, 8),
 		convs:    map[int64]*conversation{},
+		cueCache: map[cueKey]turnEvent{},
 	}
 }
 
@@ -145,6 +147,12 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if in.newConversation {
 		a.talk.forget(u.ID) // a topic card starts a new conversation
 	}
+	// A resent turn (the answer to the first try got lost) replaces the earlier one.
+	turnID := firstRunes(r.FormValue("turn_id"), 64)
+	resent := turnID != "" && a.talk.isLastTurn(u.ID, turnID)
+	if resent {
+		a.talk.dropLastTurn(u.ID)
+	}
 	if in.tapped != "" {
 		// Use the offered spelling. A stale tap (after a restart or a long pause) is still the
 		// child's answer; validTap already limits it to a few plain words.
@@ -195,8 +203,10 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		send(turnEvent{Type: "done"})
 		return
 	}
-	if err := a.db.addTranscript(u.ID, role, userText, 0); err != nil {
-		log.Printf("transcript: %v", err)
+	if !resent {
+		if err := a.db.addTranscript(u.ID, role, userText, 0); err != nil {
+			log.Printf("transcript: %v", err)
+		}
 	}
 
 	mlu, err := a.db.recentUtteranceLength(u.ID, 20)
@@ -263,7 +273,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if res.Choices != nil {
 		remembered += " " + choicesMarker(res.Choices)
 	}
-	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered})
+	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered, ID: turnID})
 	a.talk.setChoices(u.ID, res.Choices)
 	send(turnEvent{Type: "done"})
 }
@@ -669,4 +679,46 @@ func (a *app) adminSetDayNote(w http.ResponseWriter, r *http.Request, _ *user) {
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// isLastTurn reports whether id is the id of the last remembered turn.
+func (t *talker) isLastTurn(userID int64, id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := t.convs[userID]
+	return c != nil && len(c.turns) > 0 && c.turns[len(c.turns)-1].ID == id
+}
+
+func (t *talker) dropLastTurn(userID int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if c := t.convs[userID]; c != nil && len(c.turns) > 0 {
+		c.turns = c.turns[:len(c.turns)-1]
+	}
+}
+
+type cueKey struct{ voice, text string }
+
+// cues returns the locale's short messages as audio in the child's voice (cached).
+func (a *app) cues(w http.ResponseWriter, r *http.Request, u *user) {
+	loc := localeFor(u.Lang)
+	voice := loc.voice(u.Tempo)
+	out := map[string]turnEvent{}
+	for name, text := range loc.Cues {
+		key := cueKey{voice, text}
+		a.talk.mu.Lock()
+		ev, ok := a.talk.cueCache[key]
+		a.talk.mu.Unlock()
+		if !ok {
+			ev = a.talk.sayEvent(r.Context(), voice, text)
+			if ev.Audio == "" {
+				continue // TTS failed; the page falls back to the browser voice
+			}
+			a.talk.mu.Lock()
+			a.talk.cueCache[key] = ev
+			a.talk.mu.Unlock()
+		}
+		out[name] = ev
+	}
+	writeJSON(w, out)
 }

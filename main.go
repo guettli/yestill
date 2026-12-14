@@ -178,6 +178,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/turn", a.requireApproved(a.turn))
 	mux.HandleFunc("POST /api/reset", a.requireApproved(a.reset))
 	mux.HandleFunc("GET /api/topics", a.requireApproved(a.topics))
+	mux.HandleFunc("GET /api/cues", a.requireApproved(a.cues))
 
 	mux.HandleFunc("GET /api/admin/users", a.requireAdmin(a.adminUsers))
 	mux.HandleFunc("POST /api/admin/users/{id}", a.requireAdmin(a.adminUpdateUser))

@@ -33,6 +33,7 @@ type locale struct {
 	STTNamesHint       string
 	VoiceInstructions  string
 	NotHeard           string
+	Cues               map[string]string // short spoken messages, pre-synthesized for the page
 	RefusalFallback    string
 	ErrSTT             string
 	ErrLLM             string
@@ -164,7 +165,11 @@ Schreib auf Deutsch:
 		STTNamesHint:   " Wichtige Namen und Wörter: ",
 		VoiceInstructions: `Sprich Deutsch, warm, fröhlich und lebendig, wie eine liebevolle Erzieherin, die mit einem Kind spielt.
 Sprich sehr deutlich, mit klarer Betonung der wichtigen Wörter. Zeig Gefühle in der Stimme.`,
-		NotHeard:        "Ich habe dich leider nicht gehört. Sag es nochmal!",
+		NotHeard: "Ich habe dich leider nicht gehört. Sag es nochmal!",
+		Cues: map[string]string{
+			"error":   "Oh, das hat nicht geklappt. Wir versuchen es gleich nochmal.",
+			"offline": "Kurz warten. Das Internet ist gerade weg.",
+		},
 		RefusalFallback: "Lass uns über etwas anderes reden. Was hast du heute gespielt?",
 		ErrSTT:          "Spracherkennung fehlgeschlagen.",
 		ErrLLM:          "Die KI hat gerade ein Problem.",

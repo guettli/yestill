@@ -33,6 +33,7 @@ type synthesizer interface {
 type chatTurn struct {
 	User      string
 	Assistant string
+	ID        string // client turn id, to recognise a resent turn
 }
 
 type chatRequest struct {
