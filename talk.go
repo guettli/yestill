@@ -188,7 +188,11 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		// Part of the answer was already spoken: keep it so the next turn has the right context.
 	}
 	log.Printf("turn user=%d words=%d first-audio=%s", u.ID, len(strings.Fields(userText)), firstAudio.Round(time.Millisecond))
-	if err := a.db.addTranscript(u.ID, "assistant", answer, firstAudio); err != nil {
+	stored := answer
+	if err != nil {
+		stored += " (unterbrochen)" // for the admin: the child may not have heard all of it
+	}
+	if err := a.db.addTranscript(u.ID, "assistant", stored, firstAudio); err != nil {
 		log.Printf("transcript: %v", err)
 	}
 	a.talk.remember(u.ID, chatTurn{User: userText, Assistant: answer})

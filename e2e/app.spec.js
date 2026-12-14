@@ -66,7 +66,10 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
 
   // 🔁 plays the last answer again.
   await expect(kid.locator("#replay")).toBeVisible();
+  const plays = Number(await kid.locator("#mic").getAttribute("data-plays"));
+  expect(plays).toBeGreaterThan(0);
   await kid.click("#replay");
+  await expect(kid.locator("#mic")).toHaveAttribute("data-plays", String(plays * 2));
   await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
 
   // The conversation shows up for the admin.

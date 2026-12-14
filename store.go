@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -316,27 +317,38 @@ func (s *store) addTranscript(userID int64, role, text string, latency time.Dura
 	return err
 }
 
-// recentUtteranceLength returns the mean number of words in the child's last n utterances
-// (0 if there are none). It is the "mean length of utterance" speech therapists use.
+// recentUtteranceLength estimates the child's typical utterance length in words from the last n
+// utterances (a robust variant of the "mean length of utterance" speech therapists use): the median,
+// ignoring outliers longer than 12 words (recognition errors, an adult talking). It returns 0 while
+// there are fewer than 5 utterances.
 func (s *store) recentUtteranceLength(userID int64, n int) (float64, error) {
 	rows, err := s.db.Query(`SELECT text FROM transcript WHERE user_id = ? AND role = 'user' ORDER BY id DESC LIMIT ?`, userID, n)
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
-	words, count := 0, 0
+	var lengths []int
 	for rows.Next() {
 		var t string
 		if err := rows.Scan(&t); err != nil {
 			return 0, err
 		}
-		words += len(strings.Fields(t))
-		count++
+		if n := len(strings.Fields(t)); n > 0 && n <= 12 {
+			lengths = append(lengths, n)
+		}
 	}
-	if count == 0 {
-		return 0, rows.Err()
+	if err := rows.Err(); err != nil {
+		return 0, err
 	}
-	return float64(words) / float64(count), rows.Err()
+	if len(lengths) < 5 {
+		return 0, nil
+	}
+	sort.Ints(lengths)
+	mid := len(lengths) / 2
+	if len(lengths)%2 == 1 {
+		return float64(lengths[mid]), nil
+	}
+	return float64(lengths[mid-1]+lengths[mid]) / 2, nil
 }
 
 type transcriptLine struct {

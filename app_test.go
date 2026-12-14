@@ -332,7 +332,7 @@ func TestChildContextHasProfileTargetsAndLevel(t *testing.T) {
 	loc := localeFor("de-DE")
 	u := &user{Profile: "Hund: Bello", TargetWords: "Ball\n\n  Banane \n"}
 	got := strings.Join(childContext(loc, u, 1.6), "\n---\n")
-	for _, want := range []string{"Hund: Bello", "- Ball\n- Banane", "1.6 Wörter", "3 bis 4 Wörter"} {
+	for _, want := range []string{"Hund: Bello", "- Ball\n- Banane", "1,6 Wörter", "2 bis 3 Wörter"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
@@ -344,7 +344,7 @@ func TestChildContextHasProfileTargetsAndLevel(t *testing.T) {
 
 func TestLevelInstructionBounds(t *testing.T) {
 	loc := localeFor("de-DE")
-	for mlu, want := range map[float64]string{0.4: "2 bis 3", 1: "2 bis 3", 2.4: "3 bis 4", 7: "8 bis 8", 12: "8 bis 8"} {
+	for mlu, want := range map[float64]string{0.4: "2 bis 3", 1: "2 bis 3", 2.4: "2 bis 3", 3: "3 bis 4", 7: "7 bis 8", 12: "8 bis 8"} {
 		if got := loc.levelInstruction(mlu); !strings.Contains(got, want) {
 			t.Errorf("mlu %v: %q, want %q", mlu, got, want)
 		}
@@ -357,12 +357,21 @@ func TestRecentUtteranceLength(t *testing.T) {
 	if mlu, err := a.db.recentUtteranceLength(u.ID, 20); err != nil || mlu != 0 {
 		t.Fatalf("empty: %v %v", mlu, err)
 	}
-	for _, s := range []string{"Hund", "Ball rot", "Mama Auto fahren"} {
-		if err := a.db.addTranscript(u.ID, "user", s, 0); err != nil {
+	add := func(role, s string) {
+		if err := a.db.addTranscript(u.ID, role, s, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_ = a.db.addTranscript(u.ID, "assistant", "eins zwei drei vier fünf", 0)
+	for _, s := range []string{"Hund", "Ball rot", "Mama Auto fahren", "Auto"} {
+		add("user", s)
+	}
+	if mlu, _ := a.db.recentUtteranceLength(u.ID, 20); mlu != 0 {
+		t.Fatalf("fewer than 5 utterances must be unknown, got %v", mlu)
+	}
+	add("assistant", "eins zwei drei vier fünf")
+	add("user", "Untertitel im Auftrag des ZDF für funk und die ARD und noch viel mehr Text")
+	add("user", "Ball rot")
+	// lengths 1,1,2,2,3 (the 16-word hallucination is ignored): median 2
 	if mlu, _ := a.db.recentUtteranceLength(u.ID, 20); mlu != 2 {
 		t.Fatalf("mlu %v", mlu)
 	}

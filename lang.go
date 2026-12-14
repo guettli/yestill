@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // locale bundles everything that depends on the language the child practises.
 // Only German exists for now; adding a language means adding one entry to locales.
@@ -44,6 +47,9 @@ So sprichst du:
 - Meistens kommentierst du nur und lässt dem Kind Zeit (Kind: "Auto." -> du: "Ein rotes Auto. Brumm brumm!").
   Stell höchstens in jeder zweiten Antwort eine Frage, nie mehrere Fragen auf einmal.
   Wenn du fragst: Entweder-oder-Fragen oder Was-, Wer-, Wo-Fragen. Keine Warum-Fragen.
+  Bei Entweder-oder-Fragen steht die wahrscheinliche Antwort nicht immer am Ende.
+- Wenn du keine Frage stellst, lade trotzdem zum Weitersprechen ein, kurz und ohne Druck,
+  zum Beispiel mit "Und du?" oder indem du das Kind beim Namen nennst.
 - Zeig echte Gefühle: "Oh wow!", "Lecker!", "Oh nein!".
 - Lob sparsam und konkret, nicht bei jedem Satz.
 - Wenn die Spracherkennung Unsinn liefert, rate freundlich, was gemeint sein könnte, oder sag fröhlich,
@@ -55,15 +61,16 @@ So sprichst du:
 Die Eingabe kommt aus einer automatischen Spracherkennung. Sie gibt die Worte des Kindes möglichst wörtlich
 wieder, auch mit Aussprachefehlern, und kann sich irren.`,
 		ProfileIntro: "Das weißt du über das Kind (nutze es, um konkret und persönlich zu sein):\n",
-		TargetWordsIntro: "Zielwörter, die das Kind gerade lernt. Benutze sie natürlich und oft, wenn sie zum Gespräch passen, " +
-			"und sprich sie deutlich. Verlange nie, dass das Kind sie nachspricht:\n",
+		TargetWordsIntro: "Zielwörter, die das Kind gerade lernt. Benutze eins davon nur, wenn es zum Thema des Kindes passt, " +
+			"höchstens eins pro Antwort, und sprich es deutlich. Wechsle nie das Thema, um ein Zielwort einzubauen. " +
+			"Verlange nie, dass das Kind es nachspricht:\n",
 		LevelUnknown: "Satzlänge: Sprich in kurzen Sätzen mit 3 bis 5 Wörtern.",
-		LevelFormat: "Satzlänge: Das Kind spricht zurzeit im Schnitt etwa %.1f Wörter am Stück. " +
+		LevelFormat: "Satzlänge: Das Kind spricht zurzeit meist etwa %s Wörter am Stück. " +
 			"Deine Sätze haben %d bis %d Wörter, also nur ein kleines Stück länger als seine.",
 		Tempos: map[string]string{
 			"normal":       "Sprich in normalem Tempo.",
 			"langsam":      "Sprich etwas langsamer als normal, mit kleinen Pausen zwischen den Sätzen.",
-			"sehr langsam": "Sprich langsam, mit deutlichen Pausen zwischen den Wörtern.",
+			"sehr langsam": "Sprich langsam und gedehnt, mit natürlicher, deutlicher Satzmelodie und Betonung auf den wichtigen Wörtern.",
 		},
 		STTHint: "Ein Kind mit Down-Syndrom spricht. Schreib wörtlich auf, was es sagt, auch falsch ausgesprochene Wörter " +
 			"und unvollständige Sätze. Nichts verbessern, nichts ergänzen.",
@@ -85,14 +92,12 @@ func localeFor(code string) *locale {
 	return locales[defaultLang]
 }
 
-var tempos = map[string]bool{"normal": true, "langsam": true, "sehr langsam": true}
-
 // levelInstruction tells the model how long its sentences may be: one step above the child.
 func (l *locale) levelInstruction(mlu float64) string {
 	if mlu <= 0 {
 		return l.LevelUnknown
 	}
-	lo := int(mlu+0.5) + 1
+	lo := int(mlu + 0.5) // one word longer than the child: lo..lo+1
 	if lo < 2 {
 		lo = 2
 	}
@@ -103,7 +108,7 @@ func (l *locale) levelInstruction(mlu float64) string {
 	if lo > hi {
 		lo = hi
 	}
-	return fmt.Sprintf(l.LevelFormat, mlu, lo, hi)
+	return fmt.Sprintf(l.LevelFormat, strings.Replace(fmt.Sprintf("%.1f", mlu), ".", ",", 1), lo, hi)
 }
 
 // voice returns the TTS style instructions for the child's tempo setting.

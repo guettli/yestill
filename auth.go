@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -361,19 +362,19 @@ func (a *app) firstRegistrationAllowed(token string) bool {
 }
 
 func validateUpdate(u userUpdate) string {
-	if u.TargetWords != nil && len(*u.TargetWords) > 2000 {
+	if u.TargetWords != nil && utf8.RuneCountInString(*u.TargetWords) > 2000 {
 		return "Zu viele Zielwörter (max. 2000 Zeichen)."
 	}
 	if u.Tempo != nil {
-		if _, ok := tempos[*u.Tempo]; !ok {
+		if _, ok := localeFor(defaultLang).Tempos[*u.Tempo]; !ok {
 			return "Unbekanntes Sprechtempo."
 		}
 	}
 	if u.PauseSeconds != nil && (*u.PauseSeconds < 0.5 || *u.PauseSeconds > 8) {
 		return "Pause muss zwischen 0,5 und 8 Sekunden liegen."
 	}
-	if u.WaitSeconds != nil && (*u.WaitSeconds < 3 || *u.WaitSeconds > 60) {
-		return "Wartezeit muss zwischen 3 und 60 Sekunden liegen."
+	if u.WaitSeconds != nil && (*u.WaitSeconds < 3 || *u.WaitSeconds > 40) {
+		return "Wartezeit muss zwischen 3 und 40 Sekunden liegen."
 	}
 	return ""
 }
