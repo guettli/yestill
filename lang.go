@@ -16,6 +16,9 @@ type locale struct {
 	LevelUnknown      string
 	LevelFormat       string // mean utterance length, min words, max words
 	Tempos            map[string]string
+	Topics            []topic
+	TopicFormat       string // label, topic prompt
+	TapFormat         string // tapped word
 	STTHint           string
 	STTNamesHint      string
 	VoiceInstructions string
@@ -80,6 +83,16 @@ wieder, auch mit Aussprachefehlern, und kann sich irren.`,
 			"langsam":      "Sprich etwas langsamer als normal, mit kleinen Pausen zwischen den Sätzen.",
 			"sehr langsam": "Sprich langsam und gedehnt, mit natürlicher, deutlicher Satzmelodie und Betonung auf den wichtigen Wörtern.",
 		},
+		Topics: []topic{
+			{ID: "hallo", Emoji: "👋", Label: "Hallo", Prompt: "Begrüße das Kind fröhlich mit seinem Namen und stell eine leichte Frage, die zu dem passt, was du über das Kind weißt."},
+			{ID: "heute", Emoji: "☀️", Label: "Heute", Prompt: "Frag, was das Kind heute gemacht hat. Gib zwei Möglichkeiten zur Auswahl, die zu dem passen, was du über das Kind weißt."},
+			{ID: "tiere", Emoji: "🐶", Label: "Tiere", Prompt: "Sprich über ein Tier, am liebsten eins, das das Kind kennt oder mag."},
+			{ID: "essen", Emoji: "🍝", Label: "Essen", Prompt: "Sprich über Essen, am liebsten über etwas, das das Kind gern isst."},
+			{ID: "spielen", Emoji: "⚽", Label: "Spielen", Prompt: "Sprich über Spielen und Spielsachen, am liebsten über etwas, das das Kind mag."},
+			{ID: "familie", Emoji: "🏠", Label: "Familie", Prompt: "Sprich über die Familie des Kindes, nenne jemanden beim Namen, wenn du ihn kennst."},
+		},
+		TopicFormat: "[Das Kind hat die Karte „%s“ angetippt und möchte darüber reden. %s Ein kurzer Satz und eine leichte Frage.]",
+		TapFormat:   "[Das Kind hat auf das Bild getippt:] %s",
 		STTHint: "Ein Kind mit Down-Syndrom spricht. Schreib wörtlich auf, was es sagt, auch falsch ausgesprochene Wörter " +
 			"und unvollständige Sätze. Nichts verbessern, nichts ergänzen.",
 		STTNamesHint: " Wichtige Namen und Wörter: ",
@@ -125,4 +138,21 @@ func (l *locale) voice(tempo string) string {
 		return l.VoiceInstructions + " " + t
 	}
 	return l.VoiceInstructions
+}
+
+// topic is a conversation starter card on the talk page.
+type topic struct {
+	ID     string `json:"id"`
+	Emoji  string `json:"emoji"`
+	Label  string `json:"label"`
+	Prompt string `json:"-"`
+}
+
+func (l *locale) topic(id string) *topic {
+	for i := range l.Topics {
+		if l.Topics[i].ID == id {
+			return &l.Topics[i]
+		}
+	}
+	return nil
 }

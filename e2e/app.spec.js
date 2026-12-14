@@ -53,15 +53,29 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await card2.locator("[data-act=save]").click();
   await expect(card2.locator(".saved")).toHaveText("gespeichert");
 
-  // Child talks: tap to start, tap to stop.
+  // Child starts with a topic card.
   await kid.reload();
   await expect(kid).toHaveURL(/talk\.html/);
+  if (process.env.SCREENSHOTS) {
+    await kid.setViewportSize({ width: 1024, height: 768 });
+    await kid.screenshot({ path: `${process.env.SCREENSHOTS}/start-tablet.png` });
+    await kid.setViewportSize({ width: 390, height: 844 });
+    await kid.screenshot({ path: `${process.env.SCREENSHOTS}/start-phone.png` });
+    await kid.setViewportSize({ width: 1280, height: 720 });
+  }
+  await kid.locator(".topic", { hasText: "Hallo" }).click();
+  await expect(kid.locator(".bubble.assistant")).toContainText("Magst du Hunde oder Katzen?");
+  await expect(kid.locator("#pictureWord")).toHaveText("Hallo");
+  await expect(kid.locator("#topics")).toBeHidden();
+  await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
+
+  // Child talks: tap to start, tap to stop.
   await kid.click("#mic");
   await expect(kid.locator("#mic")).toHaveClass(/listening/);
   await kid.waitForTimeout(800);
   await kid.click("#mic");
-  await expect(kid.locator(".bubble.user")).toHaveText("Ich hab einen Dall.");
-  await expect(kid.locator(".bubble.assistant")).toContainText("Oh, Dall!");
+  await expect(kid.locator(".bubble.user").last()).toHaveText("Ich hab einen Dall.");
+  await expect(kid.locator(".bubble.assistant").last()).toContainText("Oh, Dall!");
   await expect(kid.locator("#pictureEmoji")).toHaveText("⚽");
   await expect(kid.locator("#pictureWord")).toHaveText("Ball");
   if (process.env.SCREENSHOTS) {
@@ -81,7 +95,8 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   const plays = Number(await kid.locator("#mic").getAttribute("data-plays"));
   expect(plays).toBeGreaterThan(0);
   await kid.click("#replay");
-  await expect(kid.locator("#mic")).toHaveAttribute("data-plays", String(plays * 2));
+  // The last answer has three sentences: "Oh, Dall!", "Das ist toll.", "Erzählst du mir mehr?"
+  await expect(kid.locator("#mic")).toHaveAttribute("data-plays", String(plays + 3));
   await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
 
   // The conversation shows up for the admin.
@@ -89,6 +104,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   const tillCard = admin.locator(".card", { hasText: "Till" });
   await tillCard.locator("[data-act=transcript]").click();
   await expect(tillCard.locator(".transcript .bubble.user")).toHaveText("Ich hab einen Dall.");
+  await expect(tillCard.locator(".transcript .bubble.tap")).toHaveText("👋 Hallo");
   await expect(tillCard.locator("[name=targetWords]")).toHaveValue("Ball\nBanane");
   await expect(tillCard.locator("[name=tempo]")).toHaveValue("sehr langsam");
 

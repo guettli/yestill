@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 type turnEvent struct {
@@ -112,20 +114,19 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, 15<<20)
-	file, hdr, err := r.FormFile("audio")
-	if err != nil {
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			httpError(w, "audio too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		httpError(w, "audio missing", http.StatusBadRequest)
+		httpError(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	audio, err := io.ReadAll(file)
-	file.Close()
-	if err != nil {
-		httpError(w, "audio too large", http.StatusBadRequest)
+	// A turn is either a recording, a tapped topic card, or a tapped word (picture choice).
+	in, msg := a.turnInput(r, loc)
+	if msg != "" {
+		httpError(w, msg, http.StatusBadRequest)
 		return
 	}
 
@@ -146,11 +147,16 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	ctx, cancel := context.WithTimeout(r.Context(), turnTimeout)
 	defer cancel()
 	started := time.Now()
-	userText, err := a.talk.transcribe(ctx, u, loc, audio, hdr.Filename)
-	if err != nil {
-		log.Printf("stt: %v", err)
-		send(turnEvent{Type: "error", Text: loc.ErrSTT})
-		return
+	userText, role, modelText := in.shown, "tap", in.model
+	if in.audio != nil {
+		role = "user"
+		userText, err = a.talk.transcribe(ctx, u, loc, in.audio, in.filename)
+		if err != nil {
+			log.Printf("stt: %v", err)
+			send(turnEvent{Type: "error", Text: loc.ErrSTT})
+			return
+		}
+		modelText = userText
 	}
 	send(turnEvent{Type: "user", Text: userText})
 
@@ -160,7 +166,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		send(turnEvent{Type: "done"})
 		return
 	}
-	if err := a.db.addTranscript(u.ID, "user", userText, 0); err != nil {
+	if err := a.db.addTranscript(u.ID, role, userText, 0); err != nil {
 		log.Printf("transcript: %v", err)
 	}
 
@@ -171,7 +177,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	req := chatRequest{
 		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu)...),
 		History: a.talk.history(u.ID),
-		User:    userText,
+		User:    modelText,
 	}
 	var firstAudio time.Duration
 	res, err := a.talk.reply(ctx, req, loc, voice, func(ev turnEvent) {
@@ -210,7 +216,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if pic != nil {
 		remembered = pic.marker() + " " + answer
 	}
-	a.talk.remember(u.ID, chatTurn{User: userText, Assistant: remembered})
+	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered})
 	send(turnEvent{Type: "done"})
 }
 
@@ -378,4 +384,41 @@ func (t *talker) lastPicture(userID int64) *picture {
 		}
 	}
 	return nil
+}
+
+type turnInput struct {
+	audio    []byte
+	filename string
+	shown    string // what the child "said", for the transcript and the bubble
+	model    string // what the model gets as the user message
+}
+
+func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
+	if id := r.FormValue("topic"); id != "" {
+		t := loc.topic(id)
+		if t == nil {
+			return turnInput{}, "unknown topic"
+		}
+		return turnInput{shown: t.Emoji + " " + t.Label, model: fmt.Sprintf(loc.TopicFormat, t.Label, t.Prompt)}, ""
+	}
+	if word := strings.TrimSpace(r.FormValue("tap")); word != "" {
+		if utf8.RuneCountInString(word) > 40 {
+			return turnInput{}, "tap too long"
+		}
+		return turnInput{shown: word, model: fmt.Sprintf(loc.TapFormat, word)}, ""
+	}
+	file, hdr, err := r.FormFile("audio")
+	if err != nil {
+		return turnInput{}, "audio missing"
+	}
+	defer file.Close()
+	audio, err := io.ReadAll(file)
+	if err != nil {
+		return turnInput{}, "audio unreadable"
+	}
+	return turnInput{audio: audio, filename: hdr.Filename}, ""
+}
+
+func (a *app) topics(w http.ResponseWriter, r *http.Request, u *user) {
+	writeJSON(w, localeFor(u.Lang).Topics)
 }

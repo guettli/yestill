@@ -380,6 +380,6 @@ func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
 func (s *store) turnsToday(userID int64) (int, error) {
 	start := time.Now().UTC().Truncate(24 * time.Hour).Format(time.RFC3339)
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM transcript WHERE user_id = ? AND role = 'user' AND ts >= ?`, userID, start).Scan(&n)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM transcript WHERE user_id = ? AND role IN ('user', 'tap') AND ts >= ?`, userID, start).Scan(&n)
 	return n, err
 }

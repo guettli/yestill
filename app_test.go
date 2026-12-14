@@ -523,3 +523,75 @@ func TestLateMarkerIsShownAndMissingMarkerKeepsPrevious(t *testing.T) {
 		t.Fatalf("history: %+v", h)
 	}
 }
+
+func formRequest(t *testing.T, fields map[string]string) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for k, v := range fields {
+		_ = mw.WriteField(k, v)
+	}
+	_ = mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/turn", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return req
+}
+
+type recordingChat struct{ got *chatRequest }
+
+func (c recordingChat) Chat(ctx context.Context, req chatRequest, onText func(string)) (string, bool, error) {
+	*c.got = req
+	onText("Hallo!")
+	return "Hallo!", false, nil
+}
+
+func TestTopicCardStartsConversation(t *testing.T) {
+	a := testApp(t)
+	var got chatRequest
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, recordingChat{got: &got})
+	u, c := newUser(t, a, "kid")
+	rec := do(t, a.routes(), formRequest(t, map[string]string{"topic": "tiere"}), c)
+	evs := events(t, rec.Body.String())
+	if evs[0].Type != "user" || evs[0].Text != "🐶 Tiere" {
+		t.Fatalf("events: %+v", evs)
+	}
+	if !strings.Contains(got.User, "„Tiere“") || !strings.Contains(got.User, "Tier") {
+		t.Fatalf("model input: %q", got.User)
+	}
+	lines, _ := a.db.transcript(u.ID, 10)
+	if len(lines) != 2 || lines[0].Role != "tap" {
+		t.Fatalf("transcript: %+v", lines)
+	}
+	// Taps do not count as spoken utterances for the level.
+	if mlu, _ := a.db.recentUtteranceLength(u.ID, 20); mlu != 0 {
+		t.Fatalf("mlu %v", mlu)
+	}
+}
+
+func TestTappedWordAndBadInput(t *testing.T) {
+	a := testApp(t)
+	var got chatRequest
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, recordingChat{got: &got})
+	_, c := newUser(t, a, "kid")
+	h := a.routes()
+	do(t, h, formRequest(t, map[string]string{"tap": "Elefant"}), c)
+	if !strings.HasSuffix(got.User, "Elefant") {
+		t.Fatalf("model input: %q", got.User)
+	}
+	for _, f := range []map[string]string{{"topic": "nope"}, {"tap": strings.Repeat("x", 41)}, {}} {
+		if rec := do(t, h, formRequest(t, f), c); rec.Code != http.StatusBadRequest {
+			t.Errorf("%v: got %d", f, rec.Code)
+		}
+	}
+}
+
+func TestTopicsEndpoint(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	rec := do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/topics", nil), c)
+	if !strings.Contains(rec.Body.String(), `"id":"hallo"`) || strings.Contains(rec.Body.String(), "Prompt") {
+		t.Fatalf("topics: %s", rec.Body)
+	}
+}
