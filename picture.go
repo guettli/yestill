@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -53,7 +54,7 @@ func (f *markerFilter) feed(text string) string {
 		return text
 	}
 	f.buf.WriteString(text)
-	head := strings.TrimLeft(f.buf.String(), " \n\t")
+	head := strings.TrimLeftFunc(f.buf.String(), func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' })
 	if utf8.RuneCountInString(head) < 2 {
 		return ""
 	}

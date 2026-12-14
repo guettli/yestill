@@ -201,9 +201,14 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		log.Printf("transcript: %v", err)
 	}
 	// The history keeps the marker so the model sees its own format and can keep the picture.
+	// If the model forgot it, the picture still on screen stands in.
+	pic := res.Picture
+	if pic == nil && !res.Fallback {
+		pic = a.talk.lastPicture(u.ID)
+	}
 	remembered := answer
-	if res.Picture != nil {
-		remembered = res.Picture.marker() + " " + answer
+	if pic != nil {
+		remembered = pic.marker() + " " + answer
 	}
 	a.talk.remember(u.ID, chatTurn{User: userText, Assistant: remembered})
 	send(turnEvent{Type: "done"})
@@ -239,8 +244,9 @@ func childContext(loc *locale, u *user, mlu float64) []string {
 }
 
 type replyResult struct {
-	Spoken  string   // the text that was (or is being) spoken, without picture marker
-	Picture *picture // nil if the model sent none
+	Spoken   string   // the text that was (or is being) spoken, without picture marker
+	Picture  *picture // nil if the model sent none
+	Fallback bool     // the answer was replaced by the friendly fallback
 }
 
 // reply streams the chat answer, cuts it into sentences and synthesizes them concurrently while
@@ -254,8 +260,25 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice 
 			send(<-slot)
 		}
 	}()
+	var res replyResult
+	sendPicture := func(p *picture) {
+		slot := make(chan turnEvent, 1)
+		if p == nil {
+			slot <- turnEvent{Type: "picture"} // hide the picture
+		} else {
+			slot <- turnEvent{Type: "picture", Emoji: p.Emoji, Text: p.Word}
+		}
+		slots <- slot
+	}
 	var spoken []string
 	emit := func(sentence string) {
+		if res.Picture == nil {
+			// The model may put the marker later than asked; still show it.
+			if p := parseMarker(sentence); p != nil {
+				res.Picture = p
+				sendPicture(p)
+			}
+		}
 		if sentence = stripMarkers(sentence); sentence == "" {
 			return
 		}
@@ -265,15 +288,12 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice 
 		go func() { slot <- t.sayEvent(ctx, voice, sentence) }()
 	}
 
-	var res replyResult
 	var filter markerFilter
 	var pending strings.Builder
 	split := func(text string) {
 		if filter.pic != nil && res.Picture == nil {
 			res.Picture = filter.pic
-			slot := make(chan turnEvent, 1)
-			slot <- turnEvent{Type: "picture", Emoji: filter.pic.Emoji, Text: filter.pic.Word}
-			slots <- slot
+			sendPicture(filter.pic)
 		}
 		pending.WriteString(text)
 		for {
@@ -292,6 +312,12 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice 
 		// A refused or empty answer must never end up in the history (an empty assistant turn
 		// would make every following request fail). Redirect the conversation in a friendly way.
 		pending.Reset()
+		res.Fallback = true
+		if res.Picture != nil {
+			// Never leave the picture of a refused topic on screen or in the history.
+			res.Picture = nil
+			sendPicture(nil)
+		}
 		emit(loc.RefusalFallback)
 	}
 	if s := strings.TrimSpace(pending.String()); s != "" && err == nil {
@@ -341,4 +367,15 @@ func firstRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
+}
+
+// lastPicture returns the picture of the most recent answer in the conversation, if any.
+func (t *talker) lastPicture(userID int64) *picture {
+	h := t.history(userID)
+	for i := len(h) - 1; i >= 0; i-- {
+		if p := parseMarker(h[i].Assistant); p != nil {
+			return p
+		}
+	}
+	return nil
 }

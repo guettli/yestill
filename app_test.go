@@ -472,3 +472,54 @@ func TestMarkerOnlyAnswerFallsBack(t *testing.T) {
 		t.Fatalf("history: %+v", h)
 	}
 }
+
+type refusingChat struct{ text string }
+
+func (c refusingChat) Chat(ctx context.Context, req chatRequest, onText func(string)) (string, bool, error) {
+	onText(c.text)
+	return c.text, true, nil
+}
+
+func TestRefusalHidesPicture(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, refusingChat{text: "[[🔪|Messer]]"})
+	u, c := newUser(t, a, "kid")
+	evs := events(t, do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String())
+	var pics []turnEvent
+	for _, ev := range evs {
+		if ev.Type == "picture" {
+			pics = append(pics, ev)
+		}
+	}
+	if len(pics) != 2 || pics[0].Emoji != "🔪" || pics[1].Emoji != "" {
+		t.Fatalf("picture must be shown and then hidden: %+v", pics)
+	}
+	if h := a.talk.history(u.ID); strings.Contains(h[0].Assistant, "Messer") {
+		t.Fatalf("refused picture in history: %+v", h)
+	}
+}
+
+func TestLateMarkerIsShownAndMissingMarkerKeepsPrevious(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: "Oh! [[🐶|Hund]] Ein Hund."})
+	u, c := newUser(t, a, "kid")
+	evs := events(t, do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String())
+	found := false
+	for _, ev := range evs {
+		if ev.Type == "say" && strings.Contains(ev.Text, "[[") {
+			t.Fatalf("marker spoken: %+v", ev)
+		}
+		found = found || ev.Type == "picture" && ev.Emoji == "🐶"
+	}
+	if !found {
+		t.Fatalf("late marker not shown: %+v", evs)
+	}
+	a.talk.chat = scriptedChat{answer: "Wau wau!"}
+	do(t, a.routes(), turnRequest(t, []byte("x")), c)
+	h := a.talk.history(u.ID)
+	if len(h) != 2 || !strings.HasPrefix(h[1].Assistant, "[[🐶|Hund]] Wau wau!") {
+		t.Fatalf("history: %+v", h)
+	}
+}

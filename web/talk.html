@@ -13,7 +13,7 @@
 <meta name="theme-color" content="#2f9e44">
 </head>
 <body>
-<main>
+<main class="talk-page">
   <div class="topbar">
     <span class="muted" id="who"></span>
     <!-- Parent menu: opens only on a long press so the child does not log out by accident. -->
@@ -34,13 +34,17 @@
   </div>
 
   <div class="talk">
+    <div class="stage">
     <figure id="picture" hidden>
       <div id="pictureEmoji" aria-hidden="true"></div>
       <figcaption id="pictureWord"></figcaption>
     </figure>
+    <div class="controls">
     <button id="mic" aria-label="Sprechen">🎤</button>
     <button id="replay" class="replay" aria-label="Nochmal hören" hidden>🔁</button>
     <div id="status">Drück auf den Knopf und erzähl mir was!</div>
+    </div>
+    </div>
     <div id="log"></div>
   </div>
 </main>
@@ -77,9 +81,13 @@ function setState(s, text) {
 
 // The picture of the current topic stays until a new one arrives.
 function showPicture(emoji, word) {
-  if (!emoji) return;
+  if (!emoji) { $("picture").hidden = true; return; }
   $("pictureEmoji").textContent = emoji;
-  $("pictureWord").textContent = word || "";
+  const w = $("pictureWord");
+  w.textContent = word || "";
+  // Shrink long words so they fit in one line (whole-word reading: never break a word).
+  const max = Math.min(48, (w.parentElement.clientWidth || window.innerWidth) * 0.9 / (Math.max(word.length, 1) * 0.62));
+  w.style.fontSize = Math.max(18, Math.floor(max)) + "px";
   $("picture").hidden = false;
 }
 

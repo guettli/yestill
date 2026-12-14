@@ -68,6 +68,10 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
     await kid.screenshot({ path: `${process.env.SCREENSHOTS}/talk-phone.png` });
     await kid.setViewportSize({ width: 1024, height: 768 });
     await kid.screenshot({ path: `${process.env.SCREENSHOTS}/talk-tablet.png` });
+    await kid.setViewportSize({ width: 390, height: 844 });
+    await kid.screenshot({ path: `${process.env.SCREENSHOTS}/talk-phone-portrait.png` });
+    await kid.setViewportSize({ width: 768, height: 1024 });
+    await kid.screenshot({ path: `${process.env.SCREENSHOTS}/talk-tablet-portrait.png` });
     await kid.setViewportSize({ width: 1280, height: 720 });
   }
   await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
