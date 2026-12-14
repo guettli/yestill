@@ -69,6 +69,16 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#topics")).toBeHidden();
   await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
 
+  // The either-or question comes with two picture choices; tapping one answers.
+  await expect(kid.locator(".choice")).toHaveCount(2);
+  await kid.locator(".choice", { hasText: "Hunde" }).click();
+  await expect(kid.locator(".bubble.user").last()).toHaveText("Hunde");
+  // The echo of the tapped word is a cue, not part of the answer.
+  await expect(kid.locator(".bubble.assistant").last()).toHaveText("Ja, Hunde! Ein Hund macht wau.");
+  await expect(kid.locator("#pictureWord")).toHaveText("Hund");
+  await expect(kid.locator("#choices")).toBeHidden();
+  await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
+
   // Child talks: tap to start, tap to stop.
   await kid.click("#mic");
   await expect(kid.locator("#mic")).toHaveClass(/listening/);
@@ -104,7 +114,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   const tillCard = admin.locator(".card", { hasText: "Till" });
   await tillCard.locator("[data-act=transcript]").click();
   await expect(tillCard.locator(".transcript .bubble.user")).toHaveText("Ich hab einen Dall.");
-  await expect(tillCard.locator(".transcript .bubble.tap")).toHaveText("👋 Hallo");
+  await expect(tillCard.locator(".transcript .bubble.tap")).toHaveText(["👋 Hallo", "Hunde"]);
 
   // About a second after the conversation the summary for the parents appears.
   await expect(async () => {
