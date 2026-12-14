@@ -1,0 +1,275 @@
+package main
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/go-webauthn/webauthn/webauthn"
+	_ "modernc.org/sqlite"
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS users (
+	id         INTEGER PRIMARY KEY,
+	handle     BLOB NOT NULL UNIQUE,
+	name       TEXT NOT NULL,
+	approved   INTEGER NOT NULL DEFAULT 0,
+	is_admin   INTEGER NOT NULL DEFAULT 0,
+	profile    TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS credentials (
+	id      BLOB PRIMARY KEY,
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	data    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+	token      TEXT PRIMARY KEY,
+	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS transcript (
+	id      INTEGER PRIMARY KEY,
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	ts      TEXT NOT NULL,
+	role    TEXT NOT NULL,
+	text    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS transcript_user_ts ON transcript(user_id, ts);
+`
+
+type store struct {
+	db *sql.DB
+}
+
+type user struct {
+	ID        int64     `json:"id"`
+	Handle    []byte    `json:"-"`
+	Name      string    `json:"name"`
+	Approved  bool      `json:"approved"`
+	IsAdmin   bool      `json:"isAdmin"`
+	Profile   string    `json:"profile"`
+	CreatedAt time.Time `json:"createdAt"`
+	creds     []webauthn.Credential
+}
+
+func (u *user) WebAuthnID() []byte                         { return u.Handle }
+func (u *user) WebAuthnName() string                       { return u.Name }
+func (u *user) WebAuthnDisplayName() string                { return u.Name }
+func (u *user) WebAuthnCredentials() []webauthn.Credential { return u.creds }
+
+func openStore(path string) (*store, error) {
+	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(schema); err != nil {
+		return nil, err
+	}
+	return &store{db: db}, nil
+}
+
+func randomToken(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func now() string { return time.Now().UTC().Format(time.RFC3339) }
+
+// createUser stores a new user with its first passkey. The very first user becomes an approved admin;
+// everybody else waits for approval.
+func (s *store) createUser(u *user, cred *webauthn.Credential) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var count int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return err
+	}
+	u.IsAdmin = count == 0
+	u.Approved = count == 0
+	u.CreatedAt = time.Now().UTC()
+
+	res, err := tx.Exec(`INSERT INTO users(handle, name, approved, is_admin, created_at) VALUES (?, ?, ?, ?, ?)`,
+		u.Handle, u.Name, u.Approved, u.IsAdmin, u.CreatedAt.Format(time.RFC3339))
+	if err != nil {
+		return err
+	}
+	u.ID, err = res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(cred)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO credentials(id, user_id, data) VALUES (?, ?, ?)`, cred.ID, u.ID, string(data)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *store) updateCredential(userID int64, cred *webauthn.Credential) error {
+	data, err := json.Marshal(cred)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE credentials SET data = ? WHERE id = ? AND user_id = ?`, string(data), cred.ID, userID)
+	return err
+}
+
+const userCols = `id, handle, name, approved, is_admin, profile, created_at`
+
+func scanUser(row interface{ Scan(...any) error }) (*user, error) {
+	u := &user{}
+	var created string
+	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &created); err != nil {
+		return nil, err
+	}
+	u.CreatedAt, _ = time.Parse(time.RFC3339, created)
+	return u, nil
+}
+
+func (s *store) loadCreds(u *user) error {
+	rows, err := s.db.Query(`SELECT data FROM credentials WHERE user_id = ?`, u.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	u.creds = nil
+	for rows.Next() {
+		var data string
+		if err := rows.Scan(&data); err != nil {
+			return err
+		}
+		var c webauthn.Credential
+		if err := json.Unmarshal([]byte(data), &c); err != nil {
+			return err
+		}
+		u.creds = append(u.creds, c)
+	}
+	return rows.Err()
+}
+
+func (s *store) userByHandle(handle []byte) (*user, error) {
+	u, err := scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE handle = ?`, handle))
+	if err != nil {
+		return nil, err
+	}
+	return u, s.loadCreds(u)
+}
+
+func (s *store) userByID(id int64) (*user, error) {
+	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE id = ?`, id))
+}
+
+func (s *store) listUsers() ([]*user, error) {
+	rows, err := s.db.Query(`SELECT ` + userCols + ` FROM users ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*user
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *store) updateUser(id int64, approved, isAdmin *bool, profile *string) error {
+	if approved != nil {
+		if _, err := s.db.Exec(`UPDATE users SET approved = ? WHERE id = ?`, *approved, id); err != nil {
+			return err
+		}
+	}
+	if isAdmin != nil {
+		if _, err := s.db.Exec(`UPDATE users SET is_admin = ? WHERE id = ?`, *isAdmin, id); err != nil {
+			return err
+		}
+	}
+	if profile != nil {
+		if _, err := s.db.Exec(`UPDATE users SET profile = ? WHERE id = ?`, *profile, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const sessionTTL = 90 * 24 * time.Hour
+
+func (s *store) createSession(userID int64) (string, error) {
+	token := randomToken(32)
+	_, err := s.db.Exec(`INSERT INTO sessions(token, user_id, expires_at) VALUES (?, ?, ?)`,
+		token, userID, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339))
+	return token, err
+}
+
+func (s *store) userBySession(token string) (*user, error) {
+	var userID int64
+	var expires string
+	err := s.db.QueryRow(`SELECT user_id, expires_at FROM sessions WHERE token = ?`, token).Scan(&userID, &expires)
+	if err != nil {
+		return nil, err
+	}
+	exp, _ := time.Parse(time.RFC3339, expires)
+	if time.Now().After(exp) {
+		_ = s.deleteSession(token)
+		return nil, errors.New("session expired")
+	}
+	return s.userByID(userID)
+}
+
+func (s *store) deleteSession(token string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token = ?`, token)
+	return err
+}
+
+func (s *store) addTranscript(userID int64, role, text string) error {
+	_, err := s.db.Exec(`INSERT INTO transcript(user_id, ts, role, text) VALUES (?, ?, ?, ?)`, userID, now(), role, text)
+	return err
+}
+
+type transcriptLine struct {
+	TS   string `json:"ts"`
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
+	rows, err := s.db.Query(`SELECT ts, role, text FROM (
+		SELECT id, ts, role, text FROM transcript WHERE user_id = ? ORDER BY id DESC LIMIT ?
+	) ORDER BY id`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []transcriptLine
+	for rows.Next() {
+		var l transcriptLine
+		if err := rows.Scan(&l.TS, &l.Role, &l.Text); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+func (s *store) turnsToday(userID int64) (int, error) {
+	start := time.Now().UTC().Truncate(24 * time.Hour).Format(time.RFC3339)
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM transcript WHERE user_id = ? AND role = 'user' AND ts >= ?`, userID, start).Scan(&n)
+	return n, err
+}

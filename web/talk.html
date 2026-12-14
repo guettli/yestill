@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Sprechfreund</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <span class="muted" id="who"></span>
+    <span class="row">
+      <button id="restart" title="Neues Gespräch">↺ Neu</button>
+      <a id="adminLink" href="/admin.html" hidden><button>Admin</button></a>
+      <button onclick="logout()">Abmelden</button>
+    </span>
+  </div>
+
+  <div class="talk">
+    <button id="mic" aria-label="Sprechen">🎤</button>
+    <div id="status">Drück auf den Knopf und erzähl mir was!</div>
+    <label class="muted" style="align-self:flex-start">
+      <input type="checkbox" id="showText" style="width:auto" checked> Text anzeigen
+    </label>
+    <label class="muted" style="align-self:flex-start">
+      Pause bis Ende: <input type="range" id="silence" min="1" max="5" step="0.5" value="2.5" style="width:140px">
+      <span id="silenceVal"></span> s
+    </label>
+    <div id="log"></div>
+  </div>
+</main>
+<script src="/common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const mic = $("mic"), statusEl = $("status"), logEl = $("log");
+
+// --- settings remembered per device
+const store = {
+  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+$("silence").value = store.get("silence", "2.5");
+$("showText").checked = store.get("showText", "1") === "1";
+const updSilence = () => { $("silenceVal").textContent = $("silence").value; store.set("silence", $("silence").value); };
+$("silence").oninput = updSilence; updSilence();
+const updText = () => { logEl.hidden = !$("showText").checked; store.set("showText", $("showText").checked ? "1" : "0"); };
+$("showText").onchange = updText; updText();
+
+let state = "idle"; // idle | listening | thinking | speaking
+function setState(s, text) {
+  state = s;
+  mic.className = s === "idle" ? "" : s;
+  mic.textContent = { idle: "🎤", listening: "👂", thinking: "💭", speaking: "🔊" }[s];
+  if (text !== undefined) statusEl.textContent = text;
+}
+
+function addBubble(role, text) {
+  if (!text) return;
+  const d = document.createElement("div");
+  d.className = "bubble " + role;
+  d.textContent = text;
+  logEl.appendChild(d);
+  d.scrollIntoView({ behavior: "smooth", block: "end" });
+}
+
+// --- audio playback via WebAudio (works on iOS once unlocked by a tap)
+let ctx;
+function audioCtx() {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === "suspended") ctx.resume();
+  return ctx;
+}
+let playChain = Promise.resolve();
+function enqueueAudio(b64) {
+  playChain = playChain.then(async () => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const buf = await audioCtx().decodeAudioData(bytes.buffer);
+    await new Promise((resolve) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.onended = resolve;
+      src.start();
+    });
+  }).catch((e) => console.error(e));
+  return playChain;
+}
+
+// --- recording with automatic stop after a pause
+let stream, recorder, chunks, silenceTimer, maxTimer, rafId;
+
+function pickMime() {
+  for (const m of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  }
+  return "";
+}
+
+async function startListening() {
+  audioCtx();
+  try {
+    stream = stream || await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch (e) {
+    setState("idle", "Ich darf das Mikrofon nicht benutzen. Bitte erlauben.");
+    return;
+  }
+  const mime = pickMime();
+  recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  chunks = [];
+  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  recorder.onstop = sendRecording;
+  recorder.start();
+  setState("listening", "Ich höre zu …");
+  watchSilence();
+  maxTimer = setTimeout(stopListening, 45000);
+}
+
+function watchSilence() {
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 1024;
+  const source = ctx.createMediaStreamSource(stream);
+  source.connect(analyser);
+  const data = new Uint8Array(analyser.fftSize);
+  let heardSpeech = false, quietSince = performance.now();
+  const tick = () => {
+    if (state !== "listening") { source.disconnect(); return; }
+    analyser.getByteTimeDomainData(data);
+    let sum = 0;
+    for (const v of data) sum += (v - 128) * (v - 128);
+    const rms = Math.sqrt(sum / data.length);
+    const t = performance.now();
+    if (rms > 6) { heardSpeech = true; quietSince = t; }
+    const pause = parseFloat($("silence").value) * 1000;
+    // Before any speech, wait longer: the child may need time to start.
+    if ((heardSpeech && t - quietSince > pause) || (!heardSpeech && t - quietSince > 10000)) {
+      stopListening();
+      return;
+    }
+    rafId = requestAnimationFrame(tick);
+  };
+  rafId = requestAnimationFrame(tick);
+}
+
+function stopListening() {
+  clearTimeout(maxTimer);
+  cancelAnimationFrame(rafId);
+  if (recorder && recorder.state === "recording") recorder.stop();
+  setState("thinking", "Ich denke nach …");
+}
+
+async function sendRecording() {
+  const type = recorder.mimeType || "audio/webm";
+  const blob = new Blob(chunks, { type });
+  const ext = type.includes("mp4") ? "mp4" : type.includes("ogg") ? "ogg" : "webm";
+  const fd = new FormData();
+  fd.append("audio", blob, "turn." + ext);
+  try {
+    const res = await fetch("/api/turn", { method: "POST", body: fd });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) { location.href = "/"; return; }
+      setState("idle", data.error || "Da ist etwas schiefgegangen.");
+      return;
+    }
+    await readEvents(res);
+  } catch (e) {
+    console.error(e);
+    setState("idle", "Keine Verbindung. Nochmal versuchen?");
+    return;
+  }
+  await playChain;
+  setState("idle", "Du bist dran!");
+}
+
+async function readEvents(res) {
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "", assistantText = "", assistantBubble = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const ev = JSON.parse(line);
+      if (ev.type === "user") addBubble("user", ev.text || "…");
+      if (ev.type === "say") {
+        assistantText += (assistantText ? " " : "") + ev.text;
+        if (!assistantBubble) { addBubble("assistant", assistantText); assistantBubble = logEl.lastChild; }
+        else assistantBubble.textContent = assistantText;
+        if (state !== "speaking") setState("speaking", "");
+        if (ev.audio) enqueueAudio(ev.audio);
+      }
+      if (ev.type === "error") statusEl.textContent = ev.text;
+    }
+  }
+}
+
+mic.onclick = () => {
+  if (state === "idle") { startListening(); return; }
+  if (state === "listening") { stopListening(); return; }
+};
+
+$("restart").onclick = async () => {
+  await api("/api/reset", {});
+  logEl.innerHTML = "";
+  setState("idle", "Neues Gespräch! Erzähl mir was!");
+};
+
+(async () => {
+  try {
+    const me = await api("/api/me");
+    if (!me.approved) { location.href = "/"; return; }
+    $("who").textContent = me.name;
+    $("adminLink").hidden = !me.isAdmin;
+  } catch { location.href = "/"; }
+})();
+</script>
+</body>
+</html>

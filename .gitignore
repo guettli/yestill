@@ -1,0 +1,4 @@
+/sprechfreund
+*.db
+*.db-*
+.env

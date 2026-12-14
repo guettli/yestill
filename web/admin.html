@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprechfreund Admin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>Admin</h1>
+    <span class="row"><a href="/talk.html"><button>Zum Sprechen</button></a><button onclick="logout()">Abmelden</button></span>
+  </div>
+  <div id="users"></div>
+  <p id="err" class="error"></p>
+</main>
+<script src="/common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+const profileHint = `Zum Beispiel:
+Name: Max, 9 Jahre. Wohnt mit Mama (Anna), Papa (Tom) und Schwester Lea.
+Hund: Bello. Liebt Feuerwehr, Paw Patrol, Fußball, Nudeln.
+Übt gerade: Laute s und sch, Zwei-Wort-Sätze.
+Heute: war im Schwimmbad.`;
+
+async function load() {
+  try {
+    const users = await api("/api/admin/users");
+    $("users").innerHTML = "";
+    for (const u of users) $("users").appendChild(card(u));
+  } catch (e) { $("err").textContent = e.message; }
+}
+
+function card(u) {
+  const d = document.createElement("div");
+  d.className = "card";
+  d.innerHTML = `
+    <div class="topbar">
+      <b>${esc(u.name)}</b>
+      <span class="muted">${u.approved ? "freigeschaltet" : "wartet"}${u.isAdmin ? " · Admin" : ""}</span>
+    </div>
+    <div class="row" style="margin:8px 0">
+      <button data-act="approve">${u.approved ? "Sperren" : "Freischalten"}</button>
+      <button data-act="admin">${u.isAdmin ? "Admin entziehen" : "Zum Admin machen"}</button>
+      <button data-act="transcript">Gespräche anzeigen</button>
+    </div>
+    <label class="muted">Profil (was die KI über das Kind weiß)</label>
+    <textarea rows="6" placeholder="${esc(profileHint)}">${esc(u.profile || "")}</textarea>
+    <div class="row" style="margin-top:8px"><button class="primary" data-act="save">Profil speichern</button><span class="muted saved"></span></div>
+    <div class="transcript"></div>`;
+  const q = (s) => d.querySelector(s);
+  const act = async (body) => {
+    try { await api(`/api/admin/users/${u.id}`, body); load(); } catch (e) { $("err").textContent = e.message; }
+  };
+  q('[data-act=approve]').onclick = () => act({ approved: !u.approved });
+  q('[data-act=admin]').onclick = () => act({ isAdmin: !u.isAdmin });
+  q('[data-act=save]').onclick = async () => {
+    try {
+      await api(`/api/admin/users/${u.id}`, { profile: q("textarea").value });
+      q(".saved").textContent = "gespeichert";
+    } catch (e) { $("err").textContent = e.message; }
+  };
+  q('[data-act=transcript]').onclick = async () => {
+    const lines = await api(`/api/admin/users/${u.id}/transcript`);
+    const t = q(".transcript");
+    t.innerHTML = lines.length ? "" : '<p class="muted">Noch keine Gespräche.</p>';
+    for (const l of lines) {
+      const b = document.createElement("div");
+      b.className = "bubble " + l.role;
+      b.title = new Date(l.ts).toLocaleString();
+      b.textContent = l.text;
+      t.appendChild(b);
+    }
+  };
+  return d;
+}
+load();
+</script>
+</body>
+</html>

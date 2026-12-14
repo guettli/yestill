@@ -1,0 +1,84 @@
+:root {
+  --bg: #fff8ee;
+  --fg: #2b2b2b;
+  --muted: #6b6b6b;
+  --card: #ffffff;
+  --accent: #2f9e44;
+  --listen: #e03131;
+  --think: #f59f00;
+  --speak: #1c7ed6;
+  --border: #e6dccb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1d1b18;
+    --fg: #f1ece4;
+    --muted: #a59d90;
+    --card: #2a2723;
+    --border: #3d3832;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 18px;
+}
+main { max-width: 720px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 1.6rem; }
+button {
+  font: inherit;
+  padding: 10px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--fg);
+  cursor: pointer;
+}
+button.primary { background: var(--accent); color: #fff; border: none; }
+input, textarea {
+  font: inherit;
+  width: 100%;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--fg);
+}
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin: 16px 0; }
+.muted { color: var(--muted); }
+.error { color: var(--listen); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.topbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+/* Talk screen */
+.talk { display: flex; flex-direction: column; align-items: center; gap: 24px; padding-top: 24px; }
+#mic {
+  width: min(70vw, 260px);
+  height: min(70vw, 260px);
+  border-radius: 50%;
+  border: none;
+  font-size: min(28vw, 110px);
+  color: #fff;
+  background: var(--accent);
+  box-shadow: 0 8px 24px rgba(0,0,0,.2);
+  touch-action: manipulation;
+  user-select: none;
+  transition: background .2s, transform .1s;
+}
+#mic:active { transform: scale(.97); }
+#mic.listening { background: var(--listen); animation: pulse 1.2s infinite; }
+#mic.thinking { background: var(--think); }
+#mic.speaking { background: var(--speak); animation: pulse 2s infinite; }
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(0,0,0,.25); }
+  70% { box-shadow: 0 0 0 30px rgba(0,0,0,0); }
+  100% { box-shadow: 0 0 0 0 rgba(0,0,0,0); }
+}
+#status { font-size: 1.4rem; min-height: 1.6em; text-align: center; }
+#log { width: 100%; }
+.bubble { padding: 10px 14px; border-radius: 14px; margin: 8px 0; max-width: 85%; font-size: 1.2rem; }
+.bubble.user { background: #d3f9d8; color: #1b1b1b; margin-left: auto; }
+.bubble.assistant { background: #d0ebff; color: #1b1b1b; }

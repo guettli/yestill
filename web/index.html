@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprechfreund</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <h1>Sprechfreund</h1>
+  <div id="loading" class="muted">Lade …</div>
+
+  <div id="anon" hidden>
+    <div class="card">
+      <h2>Anmelden</h2>
+      <button class="primary" id="login">Mit Passkey anmelden</button>
+    </div>
+    <div class="card">
+      <h2>Neu hier?</h2>
+      <p class="muted">Lege einen Passkey an. Danach muss ein Admin deinen Zugang freischalten.</p>
+      <div class="row">
+        <input id="name" placeholder="Name" autocomplete="username webauthn" style="flex:1">
+        <button id="register">Registrieren</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="pending" class="card" hidden>
+    <h2>Fast geschafft</h2>
+    <p>Hallo <b class="uname"></b>! Dein Zugang muss noch von einem Admin freigeschaltet werden.</p>
+    <div class="row"><button onclick="location.reload()">Nochmal prüfen</button><button onclick="logout()">Abmelden</button></div>
+  </div>
+
+  <p id="err" class="error"></p>
+</main>
+<script src="/common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const showErr = (e) => { $("err").textContent = e.message || String(e); };
+
+async function route() {
+  try {
+    const me = await api("/api/me");
+    $("loading").hidden = true;
+    if (me.approved) { location.href = "/talk.html"; return; }
+    document.querySelectorAll(".uname").forEach((el) => el.textContent = me.name);
+    $("pending").hidden = false;
+  } catch {
+    $("loading").hidden = true;
+    $("anon").hidden = false;
+  }
+}
+
+$("login").onclick = async () => {
+  try { await loginPasskey(); route(); $("anon").hidden = true; } catch (e) { showErr(e); }
+};
+$("register").onclick = async () => {
+  try { await registerPasskey($("name").value); $("anon").hidden = true; route(); } catch (e) { showErr(e); }
+};
+route();
+</script>
+</body>
+</html>
