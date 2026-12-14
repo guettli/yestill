@@ -110,7 +110,7 @@ func main() {
 
 	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)
 	if cfg.AdminSetupToken == "" {
-		log.Println("warning: ADMIN_SETUP_TOKEN is not set; whoever registers first becomes admin")
+		log.Println("warning: ADMIN_SETUP_TOKEN is not set; the first (admin) account cannot be registered (allowed only with FAKE_AI=1)")
 	}
 	go a.janitor()
 	srv := &http.Server{
