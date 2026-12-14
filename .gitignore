@@ -1,4 +1,5 @@
-/sprechfreund
+/yestill
 *.db
 *.db-*
 .env
+/sprechfreund

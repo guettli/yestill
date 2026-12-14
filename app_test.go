@@ -1,0 +1,208 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/go-webauthn/webauthn/webauthn"
+)
+
+func testApp(t *testing.T) *app {
+	t.Helper()
+	cfg := loadConfig()
+	cfg.FakeAI = true
+	cfg.MaxTurnsPerDay = 3
+	db, err := openStore(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wa, err := webauthn.New(&webauthn.Config{RPID: "localhost", RPDisplayName: "t", RPOrigins: []string{"http://localhost"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	talk, err := newTalkerFromConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &app{cfg: cfg, db: db, wa: wa, ceremonies: newCeremonyStore(), talk: talk}
+}
+
+// newUser creates a user directly in the store and returns a session cookie for it.
+func newUser(t *testing.T, a *app, name string) (*user, *http.Cookie) {
+	t.Helper()
+	u := &user{Handle: []byte(name + "-handle"), Name: name}
+	if err := a.db.createUser(u, &webauthn.Credential{ID: []byte(name + "-cred")}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := a.db.createSession(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u, &http.Cookie{Name: sessionCookie, Value: token}
+}
+
+func do(t *testing.T, h http.Handler, req *http.Request, c *http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	if c != nil {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func turnRequest(t *testing.T, audio []byte) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("audio", "turn.webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write(audio)
+	_ = mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/turn", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return req
+}
+
+func events(t *testing.T, body string) []turnEvent {
+	t.Helper()
+	var out []turnEvent
+	sc := bufio.NewScanner(strings.NewReader(body))
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		var ev turnEvent
+		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
+			t.Fatalf("bad event %q: %v", sc.Text(), err)
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
+func TestFirstUserIsAdminOthersWait(t *testing.T) {
+	a := testApp(t)
+	h := a.routes()
+	admin, adminCookie := newUser(t, a, "admin")
+	if !admin.IsAdmin || !admin.Approved {
+		t.Fatalf("first user must be approved admin: %+v", admin)
+	}
+	kid, kidCookie := newUser(t, a, "kid")
+	if kid.IsAdmin || kid.Approved {
+		t.Fatalf("second user must wait: %+v", kid)
+	}
+
+	if rec := do(t, h, turnRequest(t, []byte("x")), kidCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("unapproved turn: got %d", rec.Code)
+	}
+	if rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/users", nil), kidCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin admin access: got %d", rec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/users/2", strings.NewReader(`{"approved":true,"profile":"Hund: Bello"}`))
+	if rec := do(t, h, req, adminCookie); rec.Code != http.StatusOK {
+		t.Fatalf("approve: got %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, turnRequest(t, []byte("x")), kidCookie); rec.Code != http.StatusOK {
+		t.Fatalf("approved turn: got %d %s", rec.Code, rec.Body)
+	}
+
+	// The admin cannot lock themselves out.
+	req = httptest.NewRequest(http.MethodPost, "/api/admin/users/1", strings.NewReader(`{"approved":false}`))
+	if rec := do(t, h, req, adminCookie); rec.Code != http.StatusBadRequest {
+		t.Fatalf("self-lock: got %d", rec.Code)
+	}
+}
+
+func TestTurnStreamsUserTextThenSpokenSentences(t *testing.T) {
+	a := testApp(t)
+	h := a.routes()
+	u, c := newUser(t, a, "kid")
+
+	rec := do(t, h, turnRequest(t, []byte("audio")), c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("turn: %d %s", rec.Code, rec.Body)
+	}
+	evs := events(t, rec.Body.String())
+	if len(evs) < 3 || evs[0].Type != "user" || evs[len(evs)-1].Type != "done" {
+		t.Fatalf("unexpected events: %+v", evs)
+	}
+	if evs[0].Text != "Ich hab einen Dall." {
+		t.Fatalf("user text: %q", evs[0].Text)
+	}
+	var said []string
+	for _, ev := range evs[1 : len(evs)-1] {
+		if ev.Type != "say" || ev.Audio == "" || ev.Mime != "audio/wav" {
+			t.Fatalf("bad say event: %+v", ev)
+		}
+		said = append(said, ev.Text)
+	}
+	if got := strings.Join(said, " "); got != "Oh, Dall! Das ist toll. Erzählst du mir mehr?" {
+		t.Fatalf("sentences out of order or missing: %q", got)
+	}
+
+	lines, err := a.db.transcript(u.ID, 10)
+	if err != nil || len(lines) != 2 || lines[0].Role != "user" || lines[1].Role != "assistant" {
+		t.Fatalf("transcript: %+v %v", lines, err)
+	}
+	if h := a.talk.history(u.ID); len(h) != 1 {
+		t.Fatalf("history: %+v", h)
+	}
+}
+
+func TestEmptyAudioAsksAgain(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	rec := do(t, a.routes(), turnRequest(t, nil), c)
+	evs := events(t, rec.Body.String())
+	if len(evs) != 3 || evs[1].Text != localeFor("de-DE").NotHeard {
+		t.Fatalf("events: %+v", evs)
+	}
+}
+
+func TestDailyLimit(t *testing.T) {
+	a := testApp(t)
+	h := a.routes()
+	_, c := newUser(t, a, "kid")
+	for i := 0; i < a.cfg.MaxTurnsPerDay; i++ {
+		if rec := do(t, h, turnRequest(t, []byte("x")), c); rec.Code != http.StatusOK {
+			t.Fatalf("turn %d: %d", i, rec.Code)
+		}
+	}
+	if rec := do(t, h, turnRequest(t, []byte("x")), c); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("limit: got %d", rec.Code)
+	}
+}
+
+func TestConversationHistoryIsBounded(t *testing.T) {
+	a := testApp(t)
+	for i := 0; i < a.cfg.ConversationMaxTurns+5; i++ {
+		a.talk.remember(1, chatTurn{User: "u", Assistant: "a"})
+	}
+	if got := len(a.talk.history(1)); got != a.cfg.ConversationMaxTurns {
+		t.Fatalf("history len %d", got)
+	}
+	a.talk.forget(1)
+	if got := len(a.talk.history(1)); got != 0 {
+		t.Fatalf("after forget: %d", got)
+	}
+}
+
+func TestMigrationsAreIdempotent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "m.db")
+	for i := 0; i < 2; i++ {
+		s, err := openStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.db.Close()
+	}
+}

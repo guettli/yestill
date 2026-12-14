@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -42,6 +43,27 @@ CREATE TABLE IF NOT EXISTS transcript (
 CREATE INDEX IF NOT EXISTS transcript_user_ts ON transcript(user_id, ts);
 `
 
+// migrations run once each, tracked by PRAGMA user_version. Append only.
+var migrations = []string{
+	`ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'de-DE'`,
+}
+
+func migrate(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+	for i := version; i < len(migrations); i++ {
+		if _, err := db.Exec(migrations[i]); err != nil {
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type store struct {
 	db *sql.DB
 }
@@ -53,6 +75,7 @@ type user struct {
 	Approved  bool      `json:"approved"`
 	IsAdmin   bool      `json:"isAdmin"`
 	Profile   string    `json:"profile"`
+	Lang      string    `json:"lang"`
 	CreatedAt time.Time `json:"createdAt"`
 	creds     []webauthn.Credential
 }
@@ -69,6 +92,9 @@ func openStore(path string) (*store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(schema); err != nil {
+		return nil, err
+	}
+	if err := migrate(db); err != nil {
 		return nil, err
 	}
 	return &store{db: db}, nil
@@ -127,12 +153,12 @@ func (s *store) updateCredential(userID int64, cred *webauthn.Credential) error 
 	return err
 }
 
-const userCols = `id, handle, name, approved, is_admin, profile, created_at`
+const userCols = `id, handle, name, approved, is_admin, profile, lang, created_at`
 
 func scanUser(row interface{ Scan(...any) error }) (*user, error) {
 	u := &user{}
 	var created string
-	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &created); err != nil {
+	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &u.Lang, &created); err != nil {
 		return nil, err
 	}
 	u.CreatedAt, _ = time.Parse(time.RFC3339, created)

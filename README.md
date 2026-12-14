@@ -1,4 +1,6 @@
-# Sprechfreund
+# yestill – Sprechfreund
+
+*Yes, you can speak, Till.*
 
 Ein Gesprächspartner zum Sprechen-Üben für Kinder, z. B. mit Down-Syndrom.
 Das Kind drückt einen großen Knopf, erzählt etwas, und eine KI antwortet lebendig und
@@ -31,6 +33,24 @@ freigeschaltet. Alle weiteren warten, bis ein Admin sie unter `/admin.html` frei
 
 Im Admin-Bereich pro Kind ein **Profil** pflegen (Familie, Haustiere, Lieblingsthemen, was es
 gerade übt, was heute passiert ist). Das macht die Antworten konkret und persönlich.
+
+Ohne API-Keys ausprobieren: `FAKE_AI=1 go run .` – dann antworten Fake-Spracherkennung und
+Fake-KI, und statt einer Stimme kommt ein kurzer Piepton.
+
+## Tests
+
+```bash
+go test -race ./...                 # Handler-Tests mit Fake-KI
+cd e2e && npm ci && npx playwright install chromium && npx playwright test
+```
+
+Die E2E-Tests starten den Server mit `FAKE_AI=1` und nutzen einen virtuellen Passkey-Authenticator
+und Chromes Fake-Mikrofon. CI führt beides für jeden PR aus.
+
+## Sprachen
+
+Alles Sprachabhängige (Prompt, Stimme, Meldungen) steckt in `lang.go` (`locales`). Jeder Benutzer
+hat eine Sprache (`users.lang`, Standard `de-DE`). Eine neue Sprache = ein neuer Eintrag in `locales`.
 
 ## Produktion
 

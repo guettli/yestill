@@ -1,4 +1,4 @@
-module github.com/guettli/sprechfreund
+module github.com/guettli/yestill
 
 go 1.27.4
 
