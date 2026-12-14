@@ -1,10 +1,14 @@
-// Sprechfreund: a voice conversation partner that helps a child practise speaking.
+// yestill ("Sprechfreund"): a voice conversation partner that helps a child practise speaking.
 //
 // Pipeline per turn: browser records audio -> speech-to-text -> Claude -> text-to-speech -> browser plays.
 package main
 
 import (
 	"embed"
+	"errors"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
 	"io/fs"
 	"log"
 	"net/http"
@@ -19,17 +23,19 @@ import (
 var webFS embed.FS
 
 type config struct {
-	ListenAddr      string
-	RPID            string
-	RPOrigin        string
-	DBPath          string
-	ClaudeModel     string
-	OpenAIKey       string
-	STTModel        string
-	TTSModel        string
-	TTSVoice        string
-	MaxTurnsPerDay  int
-	ConversationMax int
+	ListenAddr           string
+	RPID                 string
+	RPOrigin             string
+	DBPath               string
+	ClaudeModel          string
+	OpenAIKey            string
+	STTModel             string
+	TTSModel             string
+	TTSVoice             string
+	MaxTurnsPerDay       int
+	ConversationMaxTurns int
+	FakeAI               bool
+	AdminSetupToken      string
 }
 
 func env(key, def string) string {
@@ -50,17 +56,19 @@ func envInt(key string, def int) int {
 
 func loadConfig() config {
 	return config{
-		ListenAddr:      env("LISTEN_ADDR", ":8080"),
-		RPID:            env("RP_ID", "localhost"),
-		RPOrigin:        env("RP_ORIGIN", "http://localhost:8080"),
-		DBPath:          env("DB_PATH", "sprechfreund.db"),
-		ClaudeModel:     env("CLAUDE_MODEL", "claude-opus-5-5"),
-		OpenAIKey:       os.Getenv("OPENAI_API_KEY"),
-		STTModel:        env("STT_MODEL", "gpt-4o-transcribe"),
-		TTSModel:        env("TTS_MODEL", "gpt-4o-mini-tts"),
-		TTSVoice:        env("TTS_VOICE", "coral"),
-		MaxTurnsPerDay:  envInt("MAX_TURNS_PER_DAY", 300),
-		ConversationMax: envInt("CONVERSATION_MAX_MESSAGES", 30),
+		ListenAddr:           env("LISTEN_ADDR", ":8080"),
+		RPID:                 env("RP_ID", "localhost"),
+		RPOrigin:             env("RP_ORIGIN", "http://localhost:8080"),
+		DBPath:               env("DB_PATH", "sprechfreund.db"),
+		ClaudeModel:          env("CLAUDE_MODEL", "claude-opus-5-5"),
+		OpenAIKey:            os.Getenv("OPENAI_API_KEY"),
+		STTModel:             env("STT_MODEL", "gpt-4o-transcribe"),
+		TTSModel:             env("TTS_MODEL", "gpt-4o-mini-tts"),
+		TTSVoice:             env("TTS_VOICE", "coral"),
+		MaxTurnsPerDay:       envInt("MAX_TURNS_PER_DAY", 300),
+		ConversationMaxTurns: envInt("CONVERSATION_MAX_TURNS", 15),
+		FakeAI:               os.Getenv("FAKE_AI") == "1",
+		AdminSetupToken:      os.Getenv("ADMIN_SETUP_TOKEN"),
 	}
 }
 
@@ -74,11 +82,9 @@ type app struct {
 
 func main() {
 	cfg := loadConfig()
-	if cfg.OpenAIKey == "" {
-		log.Fatal("OPENAI_API_KEY is required (speech-to-text and text-to-speech)")
-	}
-	if os.Getenv("ANTHROPIC_API_KEY") == "" {
-		log.Println("warning: ANTHROPIC_API_KEY is not set; the Anthropic SDK will try other credential sources")
+	talk, err := newTalkerFromConfig(cfg)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	db, err := openStore(cfg.DBPath)
@@ -100,21 +106,60 @@ func main() {
 		db:         db,
 		wa:         wa,
 		ceremonies: newCeremonyStore(),
-		talk:       newTalker(cfg, db),
+		talk:       talk,
 	}
 
+	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)
+	if cfg.AdminSetupToken == "" {
+		log.Println("warning: ADMIN_SETUP_TOKEN is not set; whoever registers first becomes admin")
+	}
+	go a.janitor()
+	srv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           a.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       90 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	log.Fatal(srv.ListenAndServe())
+}
+
+func newTalkerFromConfig(cfg config) (*talker, error) {
+	if cfg.FakeAI {
+		f := newFakeAI()
+		return newTalker(cfg, f, f, f), nil
+	}
+	if cfg.OpenAIKey == "" {
+		return nil, errors.New("OPENAI_API_KEY is required (speech-to-text and text-to-speech); set FAKE_AI=1 to run without AI services")
+	}
+	if os.Getenv("ANTHROPIC_API_KEY") == "" {
+		log.Println("warning: ANTHROPIC_API_KEY is not set; the Anthropic SDK will try other credential sources")
+	}
+	audio := &openAIAudio{
+		key:      cfg.OpenAIKey,
+		sttModel: cfg.STTModel,
+		ttsModel: cfg.TTSModel,
+		voice:    cfg.TTSVoice,
+		http:     &http.Client{Timeout: 60 * time.Second},
+	}
+	chat := &claudeChat{client: anthropic.NewClient(), model: cfg.ClaudeModel}
+	return newTalker(cfg, audio, audio, chat), nil
+}
+
+func (a *app) routes() http.Handler {
 	static, err := fs.Sub(webFS, "web")
 	if err != nil {
-		log.Fatal(err)
+		panic(err)
 	}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(static))
 
-	mux.HandleFunc("POST /auth/register/begin", a.registerBegin)
-	mux.HandleFunc("POST /auth/register/finish", a.registerFinish)
-	mux.HandleFunc("POST /auth/login/begin", a.loginBegin)
-	mux.HandleFunc("POST /auth/login/finish", a.loginFinish)
+	authLimit := newRateLimiter(30, time.Minute)
+	mux.HandleFunc("POST /auth/register/begin", authLimit.wrap(a.registerBegin))
+	mux.HandleFunc("POST /auth/register/finish", authLimit.wrap(a.registerFinish))
+	mux.HandleFunc("POST /auth/login/begin", authLimit.wrap(a.loginBegin))
+	mux.HandleFunc("POST /auth/login/finish", authLimit.wrap(a.loginFinish))
 	mux.HandleFunc("POST /auth/logout", a.logout)
 	mux.HandleFunc("GET /api/me", a.me)
 
@@ -125,6 +170,16 @@ func main() {
 	mux.HandleFunc("POST /api/admin/users/{id}", a.requireAdmin(a.adminUpdateUser))
 	mux.HandleFunc("GET /api/admin/users/{id}/transcript", a.requireAdmin(a.adminTranscript))
 
-	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel)
-	log.Fatal(http.ListenAndServe(cfg.ListenAddr, mux))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
+	return securityHeaders(sameOrigin(strings.Split(a.cfg.RPOrigin, ","), mux))
+}
+
+func securityHeaders(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Permissions-Policy", "microphone=(self)")
+		h.ServeHTTP(w, r)
+	})
 }

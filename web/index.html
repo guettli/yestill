@@ -23,6 +23,10 @@
         <input id="name" placeholder="Name" autocomplete="username webauthn" style="flex:1">
         <button id="register">Registrieren</button>
       </div>
+      <details style="margin-top:12px">
+        <summary class="muted">Einrichtungs-Code (nur für den allerersten Admin)</summary>
+        <input id="setupToken" placeholder="Code" autocomplete="off" style="margin-top:8px">
+      </details>
     </div>
   </div>
 
@@ -56,7 +60,7 @@ $("login").onclick = async () => {
   try { await loginPasskey(); route(); $("anon").hidden = true; } catch (e) { showErr(e); }
 };
 $("register").onclick = async () => {
-  try { await registerPasskey($("name").value); $("anon").hidden = true; route(); } catch (e) { showErr(e); }
+  try { await registerPasskey($("name").value, $("setupToken").value); $("anon").hidden = true; route(); } catch (e) { showErr(e); }
 };
 route();
 </script>

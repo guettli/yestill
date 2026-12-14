@@ -64,7 +64,8 @@ function card(u) {
     } catch (e) { $("err").textContent = e.message; }
   };
   q('[data-act=transcript]').onclick = async () => {
-    const lines = await api(`/api/admin/users/${u.id}/transcript`);
+    let lines;
+    try { lines = await api(`/api/admin/users/${u.id}/transcript`); } catch (e) { $("err").textContent = e.message; return; }
     const t = q(".transcript");
     t.innerHTML = lines.length ? "" : '<p class="muted">Noch keine Gespräche.</p>';
     for (const l of lines) {

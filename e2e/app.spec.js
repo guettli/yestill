@@ -1,0 +1,78 @@
+const { test, expect } = require("@playwright/test");
+
+// addVirtualAuthenticator gives the page a platform passkey authenticator that auto-confirms.
+async function addVirtualAuthenticator(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  return cdp;
+}
+
+test.describe.configure({ mode: "serial" });
+
+test("admin registers, child waits for approval, then talks", async ({ browser }) => {
+  // Admin: first registered user is approved automatically.
+  const adminCtx = await browser.newContext();
+  const admin = await adminCtx.newPage();
+  await addVirtualAuthenticator(admin);
+  await admin.goto("/");
+  await admin.fill("#name", "Papa");
+  await admin.click("text=Einrichtungs-Code");
+  await admin.fill("#setupToken", "e2e-token");
+  await admin.click("#register");
+  await expect(admin).toHaveURL(/talk\.html/);
+  await expect(admin.locator("#adminLink")).not.toHaveAttribute("hidden");
+
+  // Child: registers in a separate browser profile and has to wait.
+  const kidCtx = await browser.newContext();
+  const kid = await kidCtx.newPage();
+  await addVirtualAuthenticator(kid);
+  await kid.goto("/");
+  await kid.fill("#name", "Till");
+  await kid.click("#register");
+  await expect(kid.locator("#pending")).toBeVisible();
+
+  // Admin approves the child and writes a profile.
+  await admin.goto("/admin.html");
+  const card = admin.locator(".card", { hasText: "Till" });
+  await card.locator("[data-act=approve]").click();
+  await expect(admin.locator(".card", { hasText: "Till" })).toContainText("freigeschaltet");
+  const card2 = admin.locator(".card", { hasText: "Till" });
+  await card2.locator("textarea").fill("Hund: Bello");
+  await card2.locator("[data-act=save]").click();
+  await expect(card2.locator(".saved")).toHaveText("gespeichert");
+
+  // Child talks: tap to start, tap to stop.
+  await kid.reload();
+  await expect(kid).toHaveURL(/talk\.html/);
+  await kid.click("#mic");
+  await expect(kid.locator("#mic")).toHaveClass(/listening/);
+  await kid.waitForTimeout(800);
+  await kid.click("#mic");
+  await expect(kid.locator(".bubble.user")).toHaveText("Ich hab einen Dall.");
+  await expect(kid.locator(".bubble.assistant")).toContainText("Oh, Dall!");
+  await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
+
+  // The conversation shows up for the admin.
+  await admin.reload();
+  const tillCard = admin.locator(".card", { hasText: "Till" });
+  await tillCard.locator("[data-act=transcript]").click();
+  await expect(tillCard.locator(".transcript .bubble.user")).toHaveText("Ich hab einen Dall.");
+
+  // Passkey login works after logout.
+  // Logout sits in the parent menu, which opens only on a long press.
+  await kid.locator("#gear").click({ delay: 1200 });
+  await kid.click("#logoutBtn");
+  await expect(kid.locator("#anon")).toBeVisible();
+  await kid.click("#login");
+  await expect(kid).toHaveURL(/talk\.html/);
+});
