@@ -161,6 +161,14 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(tillCard.locator(".transcript .bubble.user")).toHaveText(["Ich hab einen Dall.", "Der Hund heißt Bello.", "Ich war im Schwimmbad."]);
   await expect(tillCard.locator(".transcript .bubble.tap")).toHaveText(["👋 Hallo", "Hunde", "👋 Tschüss"]);
 
+  // The report for parents and the speech therapist.
+  const report = await adminCtx.newPage();
+  await report.goto("/report.html?user=2");
+  await expect(report.locator("#title")).toContainText("Bericht für Till");
+  await expect(report.locator("table tr")).toHaveCount(2); // header + today
+  await expect(report.locator(".quote").first()).toBeVisible();
+  await report.close();
+
   // About a second after the conversation the summary for the parents appears.
   await expect(async () => {
     await tillCard.locator("[data-act=memories]").click();

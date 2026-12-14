@@ -1078,3 +1078,42 @@ func TestOneSummaryAtATime(t *testing.T) {
 		t.Fatal("start after end")
 	}
 }
+
+func TestReport(t *testing.T) {
+	a := testApp(t)
+	_, adminCookie := newUser(t, a, "papa")
+	kid, _ := newUser(t, a, "kid")
+	_ = a.db.updateUser(kid.ID, userUpdate{TargetWords: ptr("Ball\nSchuhe anziehen")})
+	add := func(role, text string, lat time.Duration) {
+		if err := a.db.addTranscript(kid.ID, role, text, lat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("user", "Ich hab Balls", 0)
+	add("assistant", "Oh, Bälle!", 1200*time.Millisecond)
+	add("user", "Schuhe anziehen jetzt", 0)
+	add("assistant", "Ja!", 3*time.Second)
+	add("tap", "Hunde", 0)
+	add("user", "dafe", 0)
+	_ = a.db.markLastUtteranceUnclear(kid.ID)
+	rec := do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/admin/users/2/report", nil), adminCookie)
+	var rep struct {
+		Days []dayReport `json:"days"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil || len(rep.Days) != 1 {
+		t.Fatalf("report: %s %v", rec.Body, err)
+	}
+	d := rep.Days[0]
+	if d.Spoken != 2 || d.Tapped != 1 || d.Unclear != 1 || d.MedianWords != 3 ||
+		strings.Join(d.TargetHits, ",") != "Ball,Schuhe anziehen" || d.Longest[0] != "Ich hab Balls" && d.Longest[0] != "Schuhe anziehen jetzt" ||
+		d.LatencyP90 != 3 || d.Unclears[0] != "dafe" {
+		t.Fatalf("day: %+v", d)
+	}
+	rec = do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/admin/users/2/report?format=csv", nil), adminCookie)
+	if !strings.HasPrefix(rec.Body.String(), "Tag,Gesprochen") || !strings.Contains(rec.Body.String(), "Schuhe anziehen") {
+		t.Fatalf("csv: %s", rec.Body)
+	}
+	if got := csvSafe("=HYPERLINK()"); got != "'=HYPERLINK()" {
+		t.Fatalf("csvSafe: %q", got)
+	}
+}

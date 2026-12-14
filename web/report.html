@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprechfreund Bericht</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  .report table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+  .report td, .report th { border-bottom: 1px solid var(--border); padding: 6px 4px; text-align: left; vertical-align: top; }
+  .report h2 { margin-top: 28px; }
+  .report .quote { font-style: italic; }
+  @media print {
+    .noprint { display: none !important; }
+    body { background: #fff; color: #000; font-size: 12pt; }
+    .card { border: none; padding: 0; }
+  }
+</style>
+</head>
+<body>
+<main class="report">
+  <div class="topbar noprint">
+    <a href="/admin.html"><button>Zurück</button></a>
+    <span class="row">
+      <label class="muted">Tage <select id="days"><option>7</option><option>14</option><option>30</option></select></label>
+      <button onclick="print()">Drucken / PDF</button>
+      <a id="csv"><button>CSV</button></a>
+    </span>
+  </div>
+  <h1 id="title">Bericht</h1>
+  <p class="muted">Automatisch aus der Spracherkennung erstellt: Wörter werden gezählt, nicht Morpheme. Erkennungsfehler sind möglich.
+    Gedacht als Gesprächsgrundlage für Eltern und Logopädie, nicht als Test.</p>
+  <div id="out"></div>
+  <p id="err" class="error"></p>
+</main>
+<script src="/common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const id = new URLSearchParams(location.search).get("user");
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+const day = (d) => new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
+
+async function load() {
+  const days = $("days").value;
+  $("csv").href = `/api/admin/users/${id}/report?days=${days}&format=csv`;
+  let rep;
+  try { rep = await api(`/api/admin/users/${id}/report?days=${days}`); } catch (e) { $("err").textContent = e.message; return; }
+  $("title").textContent = `Bericht für ${rep.name} – letzte ${days} Tage`;
+  const out = $("out");
+  out.innerHTML = "";
+  if (rep.targetWords.length) out.appendChild(el("p", "Zielwörter: " + rep.targetWords.join(", ")));
+  if (!rep.days.length) { out.appendChild(el("p", "In diesem Zeitraum gab es keine Gespräche.", "muted")); return; }
+
+  const t = el("table");
+  t.innerHTML = "<tr><th>Tag</th><th>Gesprochen</th><th>Getippt</th><th>Nicht verstanden</th><th>Typische Länge (Wörter)</th><th>Zielwörter selbst gesagt</th></tr>";
+  for (const d of rep.days) {
+    const tr = el("tr");
+    for (const v of [day(d.day), d.spoken, d.tapped, d.unclear, d.medianWords ? d.medianWords.toFixed(1).replace(".", ",") : "–", (d.targetHits || []).join(", ") || "–"]) tr.appendChild(el("td", String(v)));
+    t.appendChild(tr);
+  }
+  out.appendChild(t);
+
+  for (const d of rep.days) {
+    const c = el("div", undefined, "card");
+    c.appendChild(el("h2", day(d.day)));
+    if (d.parentNotes && d.parentNotes.length) for (const n of d.parentNotes) c.appendChild(el("p", n));
+    if (d.longest && d.longest.length) {
+      c.appendChild(el("h3", "Längste Äußerungen (wörtlich laut Spracherkennung)"));
+      const ul = el("ul");
+      for (const s of d.longest) ul.appendChild(el("li", "„" + s + "“", "quote"));
+      c.appendChild(ul);
+    }
+    if (d.unclears && d.unclears.length) {
+      c.appendChild(el("h3", "Nicht verstanden"));
+      const ul = el("ul");
+      for (const s of d.unclears) ul.appendChild(el("li", "„" + s + "“", "quote"));
+      c.appendChild(ul);
+    }
+    if (d.latencyP90) c.appendChild(el("p", `Zeit bis zur Antwort: meist ${d.latencyP50.toFixed(1).replace(".", ",")} s, langsamste ${d.latencyP90.toFixed(1).replace(".", ",")} s` + (d.latencyP90 > 4 ? " ⚠" : ""), "muted"));
+    out.appendChild(c);
+  }
+}
+$("days").onchange = load;
+load();
+</script>
+</body>
+</html>
