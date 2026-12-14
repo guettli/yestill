@@ -5,9 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Sprechfreund</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sprechfreund">
+<meta name="theme-color" content="#2f9e44">
 </head>
 <body>
-<main>
+<main class="talk-page">
   <div class="topbar">
     <span class="muted" id="who"></span>
     <!-- Parent menu: opens only on a long press so the child does not log out by accident. -->
@@ -28,9 +34,17 @@
   </div>
 
   <div class="talk">
+    <div class="stage">
+    <figure id="picture" hidden>
+      <div id="pictureEmoji" aria-hidden="true"></div>
+      <figcaption id="pictureWord"></figcaption>
+    </figure>
+    <div class="controls">
     <button id="mic" aria-label="Sprechen">🎤</button>
     <button id="replay" class="replay" aria-label="Nochmal hören" hidden>🔁</button>
     <div id="status">Drück auf den Knopf und erzähl mir was!</div>
+    </div>
+    </div>
     <div id="log"></div>
   </div>
 </main>
@@ -63,6 +77,18 @@ function setState(s, text) {
   mic.className = s === "idle" ? "" : s === "starting" ? "listening" : s;
   mic.textContent = { idle: "🎤", starting: "👂", listening: "👂", thinking: "💭", speaking: "🔊" }[s];
   if (text !== undefined) statusEl.textContent = text;
+}
+
+// The picture of the current topic stays until a new one arrives.
+function showPicture(emoji, word) {
+  if (!emoji) { $("picture").hidden = true; return; }
+  $("pictureEmoji").textContent = emoji;
+  const w = $("pictureWord");
+  w.textContent = word || "";
+  // Shrink long words so they fit in one line (whole-word reading: never break a word).
+  const max = Math.min(48, (w.parentElement.clientWidth || window.innerWidth) * 0.9 / (Math.max(word.length, 1) * 0.62));
+  w.style.fontSize = Math.max(18, Math.floor(max)) + "px";
+  $("picture").hidden = false;
 }
 
 function addBubble(role, text) {
@@ -333,6 +359,7 @@ async function readEvents(res) {
       if (!line) continue;
       const ev = JSON.parse(line);
       if (ev.type === "user") addBubble("user", ev.text || "…");
+      if (ev.type === "picture") showPicture(ev.emoji, ev.text);
       if (ev.type === "say") {
         assistantText += (assistantText ? " " : "") + ev.text;
         if (!assistantBubble) assistantBubble = addBubble("assistant", assistantText);
@@ -374,6 +401,7 @@ $("restart").onclick = async () => {
   logEl.innerHTML = "";
   lastReply = [];
   collecting = null;
+  $("picture").hidden = true;
   $("replay").hidden = true;
   $("parentMenu").hidden = true;
   setState("idle", "Neues Gespräch! Erzähl mir was!");

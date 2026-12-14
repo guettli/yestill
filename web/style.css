@@ -84,3 +84,23 @@ input, textarea {
 .bubble.assistant { background: #d0ebff; color: #1b1b1b; }
 .gear { font-size: 1.4rem; padding: 6px 12px; opacity: .5; -webkit-touch-callout: none; user-select: none; touch-action: manipulation; }
 .replay { font-size: 2.4rem; width: 84px; height: 84px; border-radius: 50%; padding: 0; touch-action: manipulation; }
+
+/* Talk page: the stage (picture + controls) stays on screen, only the transcript scrolls. */
+.talk-page { height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+.talk { flex: 1; min-height: 0; padding-top: 8px; gap: 12px; }
+.stage { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
+.controls { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+#log { flex: 1; min-height: 0; overflow-y: auto; }
+
+/* Picture of the current topic: big emoji with the written word (whole-word reading). */
+#picture { margin: 0; text-align: center; max-width: 100%; }
+#pictureEmoji { font-size: min(26vh, 42vw); line-height: 1.1; white-space: nowrap; overflow: hidden; }
+#pictureWord { font-weight: 700; letter-spacing: .03em; white-space: nowrap; }
+#picture:not([hidden]) ~ .controls #mic { width: min(40vw, 22vh, 180px); height: min(40vw, 22vh, 180px); font-size: min(18vw, 10vh, 80px); }
+
+/* Landscape on tablets and phones: picture beside the controls. */
+@media (orientation: landscape) and (max-height: 820px) {
+  .stage { flex-direction: row; justify-content: center; gap: 32px; }
+  #pictureEmoji { font-size: min(40vh, 28vw); }
+  #mic { width: min(30vh, 200px); height: min(30vh, 200px); font-size: min(14vh, 90px); }
+}

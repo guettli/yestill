@@ -237,7 +237,7 @@ func (f *fakeAI) Chat(ctx context.Context, req chatRequest, onText func(string))
 	if len(words) > 0 {
 		last = words[len(words)-1]
 	}
-	answer := fmt.Sprintf("Oh, %s! Das ist toll. Erzählst du mir mehr?", last)
+	answer := fmt.Sprintf("[[⚽|Ball]] Oh, %s! Das ist toll. Erzählst du mir mehr?", last)
 	for _, w := range strings.SplitAfter(answer, " ") {
 		select {
 		case <-ctx.Done():

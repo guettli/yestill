@@ -140,8 +140,11 @@ func TestTurnStreamsUserTextThenSpokenSentences(t *testing.T) {
 	if evs[0].Text != "Ich hab einen Dall." {
 		t.Fatalf("user text: %q", evs[0].Text)
 	}
+	if evs[1].Type != "picture" || evs[1].Emoji != "⚽" || evs[1].Text != "Ball" {
+		t.Fatalf("picture event: %+v", evs[1])
+	}
 	var said []string
-	for _, ev := range evs[1 : len(evs)-1] {
+	for _, ev := range evs[2 : len(evs)-1] {
 		if ev.Type != "say" || ev.Audio == "" || ev.Mime != "audio/wav" {
 			t.Fatalf("bad say event: %+v", ev)
 		}
@@ -155,8 +158,11 @@ func TestTurnStreamsUserTextThenSpokenSentences(t *testing.T) {
 	if err != nil || len(lines) != 2 || lines[0].Role != "user" || lines[1].Role != "assistant" {
 		t.Fatalf("transcript: %+v %v", lines, err)
 	}
-	if h := a.talk.history(u.ID); len(h) != 1 {
-		t.Fatalf("history: %+v", h)
+	if h := a.talk.history(u.ID); len(h) != 1 || !strings.HasPrefix(h[0].Assistant, "[[⚽|Ball]] Oh, Dall!") {
+		t.Fatalf("history must keep the marker: %+v", h)
+	}
+	if !strings.HasPrefix(lines[1].Text, "⚽ Oh, Dall!") {
+		t.Fatalf("transcript: %q", lines[1].Text)
 	}
 }
 
@@ -421,5 +427,99 @@ func TestLatencyIsStored(t *testing.T) {
 	lines, _ := a.db.transcript(u.ID, 10)
 	if len(lines) != 2 || lines[1].LatencyMS <= 0 {
 		t.Fatalf("latency not stored: %+v", lines)
+	}
+}
+
+func TestMarkerFilter(t *testing.T) {
+	cases := []struct {
+		chunks []string
+		text   string
+		pic    string
+	}{
+		{[]string{"[[🐶|Hu", "nd]] Ein gro", "ßer Hund!"}, " Ein großer Hund!", "🐶|Hund"},
+		{[]string{"  [[🚒|Feuerwehr]]Tatü!"}, "Tatü!", "🚒|Feuerwehr"},
+		{[]string{"Oh", ", ein Ball!"}, "Oh, ein Ball!", ""},
+		{[]string{"[", "[kein marker ohne ende"}, "[[kein marker ohne ende", ""},
+		{[]string{"["}, "[", ""},
+	}
+	for _, c := range cases {
+		var f markerFilter
+		var out strings.Builder
+		for _, ch := range c.chunks {
+			out.WriteString(f.feed(ch))
+		}
+		out.WriteString(f.flush())
+		pic := ""
+		if f.pic != nil {
+			pic = f.pic.Emoji + "|" + f.pic.Word
+		}
+		if out.String() != c.text || pic != c.pic {
+			t.Errorf("%q: got text %q pic %q", c.chunks, out.String(), pic)
+		}
+	}
+	if got := stripMarkers("Ja [[🐶|Hund]] genau"); got != "Ja  genau" {
+		t.Errorf("strip: %q", got)
+	}
+}
+
+func TestMarkerOnlyAnswerFallsBack(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: "[[🐶|Hund]]"})
+	u, c := newUser(t, a, "kid")
+	do(t, a.routes(), turnRequest(t, []byte("x")), c)
+	if h := a.talk.history(u.ID); len(h) != 1 || !strings.Contains(h[0].Assistant, "Lass uns") {
+		t.Fatalf("history: %+v", h)
+	}
+}
+
+type refusingChat struct{ text string }
+
+func (c refusingChat) Chat(ctx context.Context, req chatRequest, onText func(string)) (string, bool, error) {
+	onText(c.text)
+	return c.text, true, nil
+}
+
+func TestRefusalHidesPicture(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, refusingChat{text: "[[🔪|Messer]]"})
+	u, c := newUser(t, a, "kid")
+	evs := events(t, do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String())
+	var pics []turnEvent
+	for _, ev := range evs {
+		if ev.Type == "picture" {
+			pics = append(pics, ev)
+		}
+	}
+	if len(pics) != 2 || pics[0].Emoji != "🔪" || pics[1].Emoji != "" {
+		t.Fatalf("picture must be shown and then hidden: %+v", pics)
+	}
+	if h := a.talk.history(u.ID); strings.Contains(h[0].Assistant, "Messer") {
+		t.Fatalf("refused picture in history: %+v", h)
+	}
+}
+
+func TestLateMarkerIsShownAndMissingMarkerKeepsPrevious(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: "Oh! [[🐶|Hund]] Ein Hund."})
+	u, c := newUser(t, a, "kid")
+	evs := events(t, do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String())
+	found := false
+	for _, ev := range evs {
+		if ev.Type == "say" && strings.Contains(ev.Text, "[[") {
+			t.Fatalf("marker spoken: %+v", ev)
+		}
+		found = found || ev.Type == "picture" && ev.Emoji == "🐶"
+	}
+	if !found {
+		t.Fatalf("late marker not shown: %+v", evs)
+	}
+	a.talk.chat = scriptedChat{answer: "Wau wau!"}
+	do(t, a.routes(), turnRequest(t, []byte("x")), c)
+	h := a.talk.history(u.ID)
+	if len(h) != 2 || !strings.HasPrefix(h[1].Assistant, "[[🐶|Hund]] Wau wau!") {
+		t.Fatalf("history: %+v", h)
 	}
 }
