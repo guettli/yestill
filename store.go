@@ -54,10 +54,19 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	for i := version; i < len(migrations); i++ {
-		if _, err := db.Exec(migrations[i]); err != nil {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
 			return fmt.Errorf("migration %d: %w", i+1, err)
 		}
-		if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
 			return err
 		}
 	}
@@ -204,7 +213,7 @@ func (s *store) listUsers() ([]*user, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []*user
+	out := []*user{}
 	for rows.Next() {
 		u, err := scanUser(rows)
 		if err != nil {
@@ -215,23 +224,35 @@ func (s *store) listUsers() ([]*user, error) {
 	return out, rows.Err()
 }
 
+// updateUser changes the given fields; nil means unchanged. Returns sql.ErrNoRows for unknown ids.
 func (s *store) updateUser(id int64, approved, isAdmin *bool, profile *string) error {
-	if approved != nil {
-		if _, err := s.db.Exec(`UPDATE users SET approved = ? WHERE id = ?`, *approved, id); err != nil {
-			return err
-		}
+	res, err := s.db.Exec(`UPDATE users SET
+		approved = COALESCE(?, approved),
+		is_admin = COALESCE(?, is_admin),
+		profile  = COALESCE(?, profile)
+		WHERE id = ?`, approved, isAdmin, profile, id)
+	if err != nil {
+		return err
 	}
-	if isAdmin != nil {
-		if _, err := s.db.Exec(`UPDATE users SET is_admin = ? WHERE id = ?`, *isAdmin, id); err != nil {
-			return err
-		}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
 	}
-	if profile != nil {
-		if _, err := s.db.Exec(`UPDATE users SET profile = ? WHERE id = ?`, *profile, id); err != nil {
-			return err
-		}
+	if n == 0 {
+		return sql.ErrNoRows
 	}
 	return nil
+}
+
+func (s *store) noUsers() (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	return n == 0, err
+}
+
+func (s *store) deleteExpiredSessions() error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, now())
+	return err
 }
 
 const sessionTTL = 90 * 24 * time.Hour
@@ -282,7 +303,7 @@ func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []transcriptLine
+	out := []transcriptLine{}
 	for rows.Next() {
 		var l transcriptLine
 		if err := rows.Scan(&l.TS, &l.Role, &l.Text); err != nil {

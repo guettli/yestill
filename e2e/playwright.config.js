@@ -23,6 +23,7 @@ module.exports = defineConfig({
     timeout: 120_000,
     env: {
       FAKE_AI: "1",
+      ADMIN_SETUP_TOKEN: "e2e-token",
       DB_PATH: "/tmp/yestill-e2e.db",
       LISTEN_ADDR: `127.0.0.1:${port}`,
       RP_ID: "localhost",

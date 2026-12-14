@@ -10,23 +10,32 @@
 <main>
   <div class="topbar">
     <span class="muted" id="who"></span>
-    <span class="row">
-      <button id="restart" title="Neues Gespräch">↺ Neu</button>
+    <!-- Parent menu: opens only on a long press so the child does not log out by accident. -->
+    <button id="gear" class="gear" aria-label="Einstellungen (lange drücken)">⚙︎</button>
+  </div>
+
+  <div id="parentMenu" class="card" hidden>
+    <div class="row">
+      <button id="restart">↺ Neues Gespräch</button>
       <a id="adminLink" href="/admin.html" hidden><button>Admin</button></a>
-      <button onclick="logout()">Abmelden</button>
-    </span>
+      <button id="logoutBtn">Abmelden</button>
+      <button id="closeMenu">Schließen</button>
+    </div>
+    <p>
+      <label class="muted"><input type="checkbox" id="showText" style="width:auto" checked> Text anzeigen</label>
+    </p>
+    <p>
+      <label class="muted">
+        Pause bis Ende der Aufnahme:
+        <input type="range" id="silence" min="1" max="5" step="0.5" value="2.5" style="width:140px">
+        <span id="silenceVal"></span> s
+      </label>
+    </p>
   </div>
 
   <div class="talk">
     <button id="mic" aria-label="Sprechen">🎤</button>
     <div id="status">Drück auf den Knopf und erzähl mir was!</div>
-    <label class="muted" style="align-self:flex-start">
-      <input type="checkbox" id="showText" style="width:auto" checked> Text anzeigen
-    </label>
-    <label class="muted" style="align-self:flex-start">
-      Pause bis Ende: <input type="range" id="silence" min="1" max="5" step="0.5" value="2.5" style="width:140px">
-      <span id="silenceVal"></span> s
-    </label>
     <div id="log"></div>
   </div>
 </main>
@@ -35,7 +44,7 @@
 const $ = (id) => document.getElementById(id);
 const mic = $("mic"), statusEl = $("status"), logEl = $("log");
 
-// --- settings remembered per device
+// ---- per-device settings (best effort; storage may be unavailable)
 const store = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
@@ -47,6 +56,15 @@ $("silence").oninput = updSilence; updSilence();
 const updText = () => { logEl.hidden = !$("showText").checked; store.set("showText", $("showText").checked ? "1" : "0"); };
 $("showText").onchange = updText; updText();
 
+// ---- parent menu behind a long press
+let pressTimer;
+$("gear").addEventListener("pointerdown", () => { pressTimer = setTimeout(() => { $("parentMenu").hidden = false; }, 800); });
+for (const ev of ["pointerup", "pointerleave", "pointercancel"]) $("gear").addEventListener(ev, () => clearTimeout(pressTimer));
+$("gear").addEventListener("contextmenu", (e) => e.preventDefault());
+$("closeMenu").onclick = () => { $("parentMenu").hidden = true; };
+$("logoutBtn").onclick = () => logout();
+
+// ---- state display
 let state = "idle"; // idle | listening | thinking | speaking
 function setState(s, text) {
   state = s;
@@ -56,39 +74,72 @@ function setState(s, text) {
 }
 
 function addBubble(role, text) {
-  if (!text) return;
   const d = document.createElement("div");
   d.className = "bubble " + role;
   d.textContent = text;
   logEl.appendChild(d);
   d.scrollIntoView({ behavior: "smooth", block: "end" });
+  return d;
 }
 
-// --- audio playback via WebAudio (works on iOS once unlocked by a tap)
+// Short local voice prompts (no server round trip), e.g. when nothing was heard.
+function speakLocal(text) {
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "de-DE";
+    u.rate = 0.9;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  } catch {}
+}
+
+// ---- audio playback via WebAudio (unlocked by the first tap; resumed after iOS interruptions)
 let ctx;
 function audioCtx() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state === "suspended") ctx.resume();
+  if (ctx.state !== "running") ctx.resume().catch(() => {});
   return ctx;
 }
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && ctx && ctx.state !== "running") ctx.resume().catch(() => {});
+});
+
 let playChain = Promise.resolve();
+let currentSource = null;
+let playGeneration = 0;
 function enqueueAudio(b64) {
+  const gen = playGeneration;
   playChain = playChain.then(async () => {
+    if (gen !== playGeneration) return;
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const buf = await audioCtx().decodeAudioData(bytes.buffer);
+    if (gen !== playGeneration) return;
     await new Promise((resolve) => {
       const src = ctx.createBufferSource();
       src.buffer = buf;
       src.connect(ctx.destination);
       src.onended = resolve;
+      currentSource = src;
       src.start();
     });
+    currentSource = null;
   }).catch((e) => console.error(e));
   return playChain;
 }
+function stopPlayback() {
+  playGeneration++;
+  if (currentSource) { try { currentSource.stop(); } catch {} }
+  playChain = Promise.resolve();
+}
 
-// --- recording with automatic stop after a pause
-let stream, recorder, chunks, silenceTimer, maxTimer, rafId;
+// ---- screen stays on while the page is in use
+let wakeLock = null;
+async function keepAwake() {
+  try { if (!wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.onrelease = () => { wakeLock = null; }; } } catch {}
+}
+
+// ---- recording with automatic stop after a pause
+let stream, recorder, chunks, maxTimer, rafId, heardSpeech;
 
 function pickMime() {
   for (const m of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]) {
@@ -97,21 +148,31 @@ function pickMime() {
   return "";
 }
 
+function releaseMic() {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+}
+
 async function startListening() {
   audioCtx();
+  keepAwake();
+  stopPlayback();
   try {
-    stream = stream || await navigator.mediaDevices.getUserMedia({
+    // A fresh stream every time: old ones die after backgrounding, calls or headphone changes.
+    stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
+    const mime = pickMime();
+    recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
   } catch (e) {
-    setState("idle", "Ich darf das Mikrofon nicht benutzen. Bitte erlauben.");
+    console.error(e);
+    releaseMic();
+    setState("idle", "Ich kann das Mikrofon nicht benutzen. Bitte Mikrofon erlauben.");
     return;
   }
-  const mime = pickMime();
-  recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
   chunks = [];
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  recorder.onstop = sendRecording;
+  recorder.onstop = onRecordingStopped;
   recorder.start();
   setState("listening", "Ich höre zu …");
   watchSilence();
@@ -124,7 +185,9 @@ function watchSilence() {
   const source = ctx.createMediaStreamSource(stream);
   source.connect(analyser);
   const data = new Uint8Array(analyser.fftSize);
-  let heardSpeech = false, quietSince = performance.now();
+  const started = performance.now();
+  let quietSince = started, noiseFloor = 0, samples = 0;
+  heardSpeech = false;
   const tick = () => {
     if (state !== "listening") { source.disconnect(); return; }
     analyser.getByteTimeDomainData(data);
@@ -132,9 +195,14 @@ function watchSilence() {
     for (const v of data) sum += (v - 128) * (v - 128);
     const rms = Math.sqrt(sum / data.length);
     const t = performance.now();
-    if (rms > 6) { heardSpeech = true; quietSince = t; }
+    if (t - started < 300) {
+      // Calibrate on the background noise before the child starts.
+      noiseFloor = (noiseFloor * samples + rms) / ++samples;
+    } else if (rms > Math.max(6, noiseFloor * 2.5 + 2)) {
+      heardSpeech = true;
+      quietSince = t;
+    }
     const pause = parseFloat($("silence").value) * 1000;
-    // Before any speech, wait longer: the child may need time to start.
     if ((heardSpeech && t - quietSince > pause) || (!heardSpeech && t - quietSince > 10000)) {
       stopListening();
       return;
@@ -148,37 +216,57 @@ function stopListening() {
   clearTimeout(maxTimer);
   cancelAnimationFrame(rafId);
   if (recorder && recorder.state === "recording") recorder.stop();
-  setState("thinking", "Ich denke nach …");
 }
 
-async function sendRecording() {
+let turnAbort = null;
+
+async function onRecordingStopped() {
+  releaseMic();
+  if (!heardSpeech) {
+    setState("idle", "Ich habe nichts gehört. Drück nochmal und sag was!");
+    speakLocal("Ich habe nichts gehört. Sag mal was!");
+    return;
+  }
+  setState("thinking", "Ich denke nach …");
   const type = recorder.mimeType || "audio/webm";
   const blob = new Blob(chunks, { type });
   const ext = type.includes("mp4") ? "mp4" : type.includes("ogg") ? "ogg" : "webm";
   const fd = new FormData();
   fd.append("audio", blob, "turn." + ext);
+
+  turnAbort = new AbortController();
+  const timer = setTimeout(() => turnAbort.abort(), 60000);
+  let failed = false;
   try {
-    const res = await fetch("/api/turn", { method: "POST", body: fd });
+    const res = await fetch("/api/turn", { method: "POST", body: fd, signal: turnAbort.signal });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) { location.href = "/"; return; }
+      failed = true;
       setState("idle", data.error || "Da ist etwas schiefgegangen.");
+      speakLocal(data.error || "Oh, da hat etwas nicht geklappt.");
       return;
     }
-    await readEvents(res);
+    failed = await readEvents(res);
   } catch (e) {
+    if (e.name === "AbortError" && turnAbort.reset) return;
     console.error(e);
     setState("idle", "Keine Verbindung. Nochmal versuchen?");
+    speakLocal("Oh, das hat nicht geklappt. Nochmal!");
     return;
+  } finally {
+    clearTimeout(timer);
   }
   await playChain;
+  if (failed) { setState("idle"); return; }
   setState("idle", "Du bist dran!");
 }
 
+// readEvents consumes the NDJSON stream. Returns true if the server reported an error.
 async function readEvents(res) {
   const reader = res.body.getReader();
   const dec = new TextDecoder();
-  let buf = "", assistantText = "", assistantBubble = null;
+  let buf = "", assistantText = "", assistantBubble = null, failed = false;
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -192,14 +280,19 @@ async function readEvents(res) {
       if (ev.type === "user") addBubble("user", ev.text || "…");
       if (ev.type === "say") {
         assistantText += (assistantText ? " " : "") + ev.text;
-        if (!assistantBubble) { addBubble("assistant", assistantText); assistantBubble = logEl.lastChild; }
+        if (!assistantBubble) assistantBubble = addBubble("assistant", assistantText);
         else assistantBubble.textContent = assistantText;
         if (state !== "speaking") setState("speaking", "");
         if (ev.audio) enqueueAudio(ev.audio);
       }
-      if (ev.type === "error") statusEl.textContent = ev.text;
+      if (ev.type === "error") {
+        failed = true;
+        statusEl.textContent = ev.text;
+        speakLocal("Oh, das hat nicht geklappt. Nochmal!");
+      }
     }
   }
+  return failed;
 }
 
 mic.onclick = () => {
@@ -208,8 +301,13 @@ mic.onclick = () => {
 };
 
 $("restart").onclick = async () => {
-  await api("/api/reset", {});
+  if (turnAbort) { turnAbort.reset = true; turnAbort.abort(); }
+  stopListening();
+  releaseMic();
+  stopPlayback();
+  await api("/api/reset", {}).catch(() => {});
   logEl.innerHTML = "";
+  $("parentMenu").hidden = true;
   setState("idle", "Neues Gespräch! Erzähl mir was!");
 };
 

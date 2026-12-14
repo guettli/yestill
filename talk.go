@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -31,12 +32,30 @@ type talker struct {
 	tts  synthesizer
 	chat chatter
 
+	ttsSlots chan struct{} // limits concurrent TTS requests per process
+
 	mu    sync.Mutex
 	convs map[int64]*conversation
 }
 
 func newTalker(cfg config, stt transcriber, tts synthesizer, chat chatter) *talker {
-	return &talker{cfg: cfg, stt: stt, tts: tts, chat: chat, convs: map[int64]*conversation{}}
+	return &talker{
+		cfg: cfg, stt: stt, tts: tts, chat: chat,
+		ttsSlots: make(chan struct{}, 8),
+		convs:    map[int64]*conversation{},
+	}
+}
+
+const turnTimeout = 60 * time.Second
+
+func (t *talker) dropIdle() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for id, c := range t.convs {
+		if time.Since(c.lastUsed) > conversationIdle {
+			delete(t.convs, id)
+		}
+	}
 }
 
 const conversationIdle = 30 * time.Minute
@@ -94,6 +113,11 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	r.Body = http.MaxBytesReader(w, r.Body, 15<<20)
 	file, hdr, err := r.FormFile("audio")
 	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			httpError(w, "audio too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		httpError(w, "audio missing", http.StatusBadRequest)
 		return
 	}
@@ -106,6 +130,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
 	flusher, _ := w.(http.Flusher)
 	var writeMu sync.Mutex
 	send := func(ev turnEvent) {
@@ -117,7 +142,8 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 	}
 
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), turnTimeout)
+	defer cancel()
 	hint := loc.STTHint
 	if p := strings.TrimSpace(u.Profile); p != "" {
 		hint += loc.STTNamesHint + firstRunes(p, 600)
@@ -143,8 +169,11 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	answer, err := a.talk.reply(ctx, u, loc, userText, send)
 	if err != nil {
 		log.Printf("reply: %v", err)
-		send(turnEvent{Type: "error", Text: loc.ErrLLM})
-		return
+		if answer == "" {
+			send(turnEvent{Type: "error", Text: loc.ErrLLM})
+			return
+		}
+		// Part of the answer was already spoken: keep it so the next turn has the right context.
 	}
 	if err := a.db.addTranscript(u.ID, "assistant", answer); err != nil {
 		log.Printf("transcript: %v", err)
@@ -169,7 +198,9 @@ func (t *talker) reply(ctx context.Context, u *user, loc *locale, userText strin
 			send(<-slot)
 		}
 	}()
+	var spoken []string
 	emit := func(sentence string) {
+		spoken = append(spoken, sentence)
 		slot := make(chan turnEvent, 1)
 		slots <- slot
 		go func() { slot <- t.sayEvent(ctx, loc, sentence) }()
@@ -188,9 +219,9 @@ func (t *talker) reply(ctx context.Context, u *user, loc *locale, userText strin
 			pending.WriteString(rest)
 		}
 	})
-	if err == nil && refused {
-		// Nothing of a refused answer has been spoken unless it streamed whole sentences; keep it simple
-		// and add a friendly redirect either way.
+	if err == nil && (refused || strings.TrimSpace(full) == "") {
+		// A refused or empty answer must never end up in the history (an empty assistant turn
+		// would make every following request fail). Redirect the conversation in a friendly way.
 		full = loc.RefusalFallback
 		pending.Reset()
 		emit(full)
@@ -201,12 +232,19 @@ func (t *talker) reply(ctx context.Context, u *user, loc *locale, userText strin
 	close(slots)
 	<-done
 	if err != nil {
-		return "", err
+		// Return what was spoken so far, if anything.
+		return strings.Join(spoken, " "), err
 	}
 	return strings.TrimSpace(full), nil
 }
 
 func (t *talker) sayEvent(ctx context.Context, loc *locale, text string) turnEvent {
+	select {
+	case t.ttsSlots <- struct{}{}:
+		defer func() { <-t.ttsSlots }()
+	case <-ctx.Done():
+		return turnEvent{Type: "say", Text: text}
+	}
 	audio, mime, err := t.tts.Synthesize(ctx, text, loc)
 	if err != nil {
 		log.Printf("tts: %v", err)

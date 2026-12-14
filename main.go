@@ -35,6 +35,7 @@ type config struct {
 	MaxTurnsPerDay       int
 	ConversationMaxTurns int
 	FakeAI               bool
+	AdminSetupToken      string
 }
 
 func env(key, def string) string {
@@ -67,6 +68,7 @@ func loadConfig() config {
 		MaxTurnsPerDay:       envInt("MAX_TURNS_PER_DAY", 300),
 		ConversationMaxTurns: envInt("CONVERSATION_MAX_TURNS", 15),
 		FakeAI:               os.Getenv("FAKE_AI") == "1",
+		AdminSetupToken:      os.Getenv("ADMIN_SETUP_TOKEN"),
 	}
 }
 
@@ -108,7 +110,18 @@ func main() {
 	}
 
 	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)
-	log.Fatal(http.ListenAndServe(cfg.ListenAddr, a.routes()))
+	if cfg.AdminSetupToken == "" {
+		log.Println("warning: ADMIN_SETUP_TOKEN is not set; whoever registers first becomes admin")
+	}
+	go a.janitor()
+	srv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           a.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       90 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	log.Fatal(srv.ListenAndServe())
 }
 
 func newTalkerFromConfig(cfg config) (*talker, error) {
@@ -142,10 +155,11 @@ func (a *app) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(static))
 
-	mux.HandleFunc("POST /auth/register/begin", a.registerBegin)
-	mux.HandleFunc("POST /auth/register/finish", a.registerFinish)
-	mux.HandleFunc("POST /auth/login/begin", a.loginBegin)
-	mux.HandleFunc("POST /auth/login/finish", a.loginFinish)
+	authLimit := newRateLimiter(30, time.Minute)
+	mux.HandleFunc("POST /auth/register/begin", authLimit.wrap(a.registerBegin))
+	mux.HandleFunc("POST /auth/register/finish", authLimit.wrap(a.registerFinish))
+	mux.HandleFunc("POST /auth/login/begin", authLimit.wrap(a.loginBegin))
+	mux.HandleFunc("POST /auth/login/finish", authLimit.wrap(a.loginFinish))
 	mux.HandleFunc("POST /auth/logout", a.logout)
 	mux.HandleFunc("GET /api/me", a.me)
 
@@ -157,7 +171,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/users/{id}/transcript", a.requireAdmin(a.adminTranscript))
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
-	return securityHeaders(mux)
+	return securityHeaders(sameOrigin(strings.Split(a.cfg.RPOrigin, ","), mux))
 }
 
 func securityHeaders(h http.Handler) http.Handler {

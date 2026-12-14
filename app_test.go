@@ -3,7 +3,9 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -204,5 +206,115 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.db.Close()
+	}
+}
+
+type scriptedChat struct {
+	answer string
+	err    error
+}
+
+func (s scriptedChat) Chat(ctx context.Context, req chatRequest, onText func(string)) (string, bool, error) {
+	if s.answer != "" {
+		onText(s.answer)
+	}
+	return s.answer, false, s.err
+}
+
+func TestEmptyAnswerUsesFallbackAndKeepsHistoryValid(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: ""})
+	u, c := newUser(t, a, "kid")
+	rec := do(t, a.routes(), turnRequest(t, []byte("x")), c)
+	evs := events(t, rec.Body.String())
+	fallback := localeFor("de-DE").RefusalFallback
+	if len(evs) < 3 || !strings.Contains(rec.Body.String(), "Lass uns") {
+		t.Fatalf("events: %+v", evs)
+	}
+	h := a.talk.history(u.ID)
+	if len(h) != 1 || h[0].Assistant != fallback {
+		t.Fatalf("history: %+v", h)
+	}
+}
+
+func TestStreamErrorKeepsSpokenPart(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: "Oh, ein Ball! Welche", err: errors.New("boom")})
+	u, c := newUser(t, a, "kid")
+	rec := do(t, a.routes(), turnRequest(t, []byte("x")), c)
+	if !strings.Contains(rec.Body.String(), `"done"`) {
+		t.Fatalf("expected done: %s", rec.Body)
+	}
+	if h := a.talk.history(u.ID); len(h) != 1 || h[0].Assistant != "Oh, ein Ball!" {
+		t.Fatalf("history: %+v", h)
+	}
+}
+
+func TestStreamErrorWithoutSpeechReportsError(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	a.talk = newTalker(a.cfg, f, f, scriptedChat{err: errors.New("boom")})
+	u, c := newUser(t, a, "kid")
+	rec := do(t, a.routes(), turnRequest(t, []byte("x")), c)
+	if !strings.Contains(rec.Body.String(), `"error"`) {
+		t.Fatalf("expected error event: %s", rec.Body)
+	}
+	if h := a.talk.history(u.ID); len(h) != 0 {
+		t.Fatalf("history: %+v", h)
+	}
+}
+
+func TestAdminSetupTokenGuardsFirstRegistration(t *testing.T) {
+	a := testApp(t)
+	a.cfg.AdminSetupToken = "secret"
+	h := a.routes()
+	req := httptest.NewRequest(http.MethodPost, "/auth/register/begin", strings.NewReader(`{"name":"evil"}`))
+	if rec := do(t, h, req, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("without token: %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/auth/register/begin", strings.NewReader(`{"name":"papa","setupToken":"secret"}`))
+	if rec := do(t, h, req, nil); rec.Code != http.StatusOK {
+		t.Fatalf("with token: %d %s", rec.Code, rec.Body)
+	}
+	// Once a user exists, no token is needed.
+	newUser(t, a, "papa")
+	req = httptest.NewRequest(http.MethodPost, "/auth/register/begin", strings.NewReader(`{"name":"kid"}`))
+	if rec := do(t, h, req, nil); rec.Code != http.StatusOK {
+		t.Fatalf("second user: %d", rec.Code)
+	}
+}
+
+func TestCrossOriginPostRejected(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	req := httptest.NewRequest(http.MethodPost, "/api/reset", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	if rec := do(t, a.routes(), req, c); rec.Code != http.StatusForbidden {
+		t.Fatalf("cross origin: %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/reset", nil)
+	req.Header.Set("Origin", a.cfg.RPOrigin)
+	if rec := do(t, a.routes(), req, c); rec.Code != http.StatusOK {
+		t.Fatalf("same origin: %d", rec.Code)
+	}
+}
+
+func TestAdminUpdateUnknownUser(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "papa")
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/users/99", strings.NewReader(`{"approved":true}`))
+	if rec := do(t, a.routes(), req, c); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown user: %d", rec.Code)
+	}
+}
+
+func TestEmptyTranscriptIsArray(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "papa")
+	rec := do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/admin/users/1/transcript", nil), c)
+	if strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("got %q", rec.Body)
 	}
 }

@@ -26,9 +26,11 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await addVirtualAuthenticator(admin);
   await admin.goto("/");
   await admin.fill("#name", "Papa");
+  await admin.click("text=Einrichtungs-Code");
+  await admin.fill("#setupToken", "e2e-token");
   await admin.click("#register");
   await expect(admin).toHaveURL(/talk\.html/);
-  await expect(admin.locator("#adminLink")).toBeVisible();
+  await expect(admin.locator("#adminLink")).not.toHaveAttribute("hidden");
 
   // Child: registers in a separate browser profile and has to wait.
   const kidCtx = await browser.newContext();
@@ -67,7 +69,9 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(tillCard.locator(".transcript .bubble.user")).toHaveText("Ich hab einen Dall.");
 
   // Passkey login works after logout.
-  await kid.click("text=Abmelden");
+  // Logout sits in the parent menu, which opens only on a long press.
+  await kid.locator("#gear").click({ delay: 1200 });
+  await kid.click("#logoutBtn");
   await expect(kid.locator("#anon")).toBeVisible();
   await kid.click("#login");
   await expect(kid).toHaveURL(/talk\.html/);

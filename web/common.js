@@ -22,8 +22,8 @@ async function api(path, body) {
   return data;
 }
 
-async function registerPasskey(name) {
-  const opts = await api("/auth/register/begin", { name });
+async function registerPasskey(name, setupToken) {
+  const opts = await api("/auth/register/begin", { name, setupToken: setupToken || "" });
   const pk = opts.publicKey;
   pk.challenge = b64urlToBuf(pk.challenge);
   pk.user.id = b64urlToBuf(pk.user.id);

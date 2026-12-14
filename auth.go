@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -40,6 +41,9 @@ func (c *ceremonyStore) put(cer ceremony) string {
 			delete(c.m, k)
 		}
 	}
+	if len(c.m) >= maxCeremonies {
+		return ""
+	}
 	key := randomToken(16)
 	cer.expires = time.Now().Add(5 * time.Minute)
 	c.m[key] = cer
@@ -56,6 +60,8 @@ func (c *ceremonyStore) take(key string) (ceremony, bool) {
 	}
 	return cer, true
 }
+
+const maxCeremonies = 2000
 
 const (
 	sessionCookie  = "sf_session"
@@ -91,7 +97,8 @@ func httpError(w http.ResponseWriter, msg string, code int) {
 
 func (a *app) registerBegin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
+		Name       string `json:"name"`
+		SetupToken string `json:"setupToken"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpError(w, "bad request", http.StatusBadRequest)
@@ -100,6 +107,15 @@ func (a *app) registerBegin(w http.ResponseWriter, r *http.Request) {
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" || len(req.Name) > 60 {
 		httpError(w, "Bitte einen Namen angeben (max. 60 Zeichen).", http.StatusBadRequest)
+		return
+	}
+	empty, err := a.db.noUsers()
+	if err != nil {
+		httpError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if empty && a.cfg.AdminSetupToken != "" && subtle.ConstantTimeCompare([]byte(req.SetupToken), []byte(a.cfg.AdminSetupToken)) != 1 {
+		httpError(w, "Für den ersten Benutzer (Admin) wird der Einrichtungs-Code gebraucht.", http.StatusForbidden)
 		return
 	}
 	handle := make([]byte, 32)
@@ -115,6 +131,10 @@ func (a *app) registerBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := a.ceremonies.put(ceremony{session: session, user: u})
+	if key == "" {
+		httpError(w, "busy, try again later", http.StatusServiceUnavailable)
+		return
+	}
 	a.setCookie(w, ceremonyCookie, key, 5*time.Minute)
 	writeJSON(w, creation)
 }
@@ -130,6 +150,7 @@ func (a *app) registerFinish(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "registration expired, please retry", http.StatusBadRequest)
 		return
 	}
+	a.setCookie(w, ceremonyCookie, "", -time.Second)
 	cred, err := a.wa.FinishRegistration(cer.user, *cer.session, r)
 	if err != nil {
 		log.Printf("register finish: %v", err)
@@ -156,6 +177,10 @@ func (a *app) loginBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := a.ceremonies.put(ceremony{session: session})
+	if key == "" {
+		httpError(w, "busy, try again later", http.StatusServiceUnavailable)
+		return
+	}
 	a.setCookie(w, ceremonyCookie, key, 5*time.Minute)
 	writeJSON(w, assertion)
 }
@@ -171,6 +196,7 @@ func (a *app) loginFinish(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "login expired, please retry", http.StatusBadRequest)
 		return
 	}
+	a.setCookie(w, ceremonyCookie, "", -time.Second)
 	var found *user
 	handler := func(rawID, userHandle []byte) (webauthn.User, error) {
 		u, err := a.db.userByHandle(userHandle)
@@ -185,6 +211,9 @@ func (a *app) loginFinish(w http.ResponseWriter, r *http.Request) {
 		log.Printf("login finish: %v", err)
 		httpError(w, "Anmeldung fehlgeschlagen.", http.StatusUnauthorized)
 		return
+	}
+	if cred.Authenticator.CloneWarning {
+		log.Printf("login: clone warning for user %d", found.ID)
 	}
 	if err := a.db.updateCredential(found.ID, cred); err != nil {
 		log.Printf("update credential: %v", err)
@@ -298,6 +327,10 @@ func (a *app) adminUpdateUser(w http.ResponseWriter, r *http.Request, admin *use
 		return
 	}
 	if err := a.db.updateUser(id, req.Approved, req.IsAdmin, req.Profile); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			httpError(w, "no such user", http.StatusNotFound)
+			return
+		}
 		httpError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
