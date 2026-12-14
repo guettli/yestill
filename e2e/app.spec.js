@@ -73,7 +73,8 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator(".choice")).toHaveCount(2);
   await kid.locator(".choice", { hasText: "Hunde" }).click();
   await expect(kid.locator(".bubble.user").last()).toHaveText("Hunde");
-  await expect(kid.locator(".bubble.assistant").last()).toContainText("Hunde! Ein Hund macht wau.");
+  // The echo of the tapped word is a cue, not part of the answer.
+  await expect(kid.locator(".bubble.assistant").last()).toHaveText("Ja, Hunde! Ein Hund macht wau.");
   await expect(kid.locator("#pictureWord")).toHaveText("Hund");
   await expect(kid.locator("#choices")).toBeHidden();
   await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });

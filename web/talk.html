@@ -134,14 +134,14 @@ let lastReply = [];      // decoded buffers of the last answer, for 🔁
 let collecting = null;   // buffers of the answer currently arriving
 let currentSource = null;
 let playGeneration = 0;
-function enqueueAudio(b64) {
+function enqueueAudio(b64, collect = true) {
   const gen = playGeneration;
   playChain = playChain.then(async () => {
     if (gen !== playGeneration) return;
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const buf = await audioCtx().decodeAudioData(bytes.buffer);
     if (gen !== playGeneration) return;
-    if (collecting) collecting.push(buf);
+    if (collecting && collect) collecting.push(buf);
     if (played++ > 0) await sleep(clipGapMs()); // a calm pause between sentences
     if (gen !== playGeneration) return;
     await playBuffer(buf);
@@ -224,7 +224,7 @@ async function startListening() {
   if (state === "starting" || state === "listening") return;
   setState("starting");
   showTopics(false);
-  showChoices(null);
+  setChoicesEnabled(false);
   audioCtx();
   keepAwake();
   stopPlayback();
@@ -292,6 +292,14 @@ function stopListening() {
 
 let turnAbort = null;
 
+// The child may interrupt the AI by tapping the mic or a picture.
+function interruptPlayback() {
+  if (turnAbort) { turnAbort.interrupted = true; turnAbort.abort(); }
+  stopPlayback();
+  keepReply();
+  setState("idle");
+}
+
 function keepReply() {
   if (collecting && collecting.length) { lastReply = collecting; $("replay").hidden = false; }
   collecting = null;
@@ -300,7 +308,8 @@ function keepReply() {
 async function onRecordingStopped() {
   releaseMic();
   if (!heardSpeech) {
-    // No spoken demand: just go back quietly.
+    // No spoken demand: just go back quietly; the picture choices come back.
+    setChoicesEnabled(true);
     setState("idle", "Drück auf den Knopf, wenn du was sagen willst.");
     return;
   }
@@ -340,29 +349,41 @@ function showTopics(show) {
   box.hidden = !show || !topics.length;
 }
 
-// ---- picture choices for either-or questions: the child may say or tap the answer
-let pendingChoices = null;
-function showChoices(cs) {
+// ---- picture choices for either-or questions: the child may say or tap the answer.
+// They stay visible (disabled) while the child speaks, and come back if nothing was understood.
+let pendingChoices = null; // choices arriving with the current answer
+let offeredChoices = null; // choices on screen
+let choicesTimer = null;
+function setChoicesEnabled(on) {
+  $("choices").classList.toggle("disabled", !on);
+}
+function showChoices(cs, delayMs = 0) {
+  clearTimeout(choicesTimer);
+  offeredChoices = cs && cs.length ? cs : null;
   const box = $("choices");
   box.innerHTML = "";
-  for (const c of cs || []) {
+  box.hidden = true;
+  if (!offeredChoices) return;
+  for (const c of offeredChoices) {
     const b = document.createElement("button");
     b.className = "choice";
     b.innerHTML = `<span class="choice-emoji"></span><span class="choice-word"></span>`;
     b.querySelector(".choice-emoji").textContent = c.emoji;
     b.querySelector(".choice-word").textContent = c.word;
     b.onclick = () => {
+      if (state === "speaking") interruptPlayback();
       if (state !== "idle") return;
       audioCtx();
       keepAwake();
-      showChoices(null);
       const fd = new FormData();
       fd.append("tap", c.word);
       sendTurn(fd);
     };
     box.appendChild(b);
   }
-  box.hidden = !box.childElementCount;
+  setChoicesEnabled(true);
+  // A short pause first: speech stays the first way to answer, pictures are the help.
+  choicesTimer = setTimeout(() => { box.hidden = false; }, delayMs);
 }
 
 // After a failed first turn the cards come back, so the child is not left with only the mic.
@@ -372,7 +393,7 @@ function restoreTopics() {
 
 async function sendTurn(fd) {
   showTopics(false);
-  showChoices(null);
+  setChoicesEnabled(false);
   pendingChoices = null;
   setState("thinking", "Ich denke nach …");
 
@@ -388,8 +409,9 @@ async function sendTurn(fd) {
       if (res.status === 401) { location.href = "/"; return; }
       failed = true;
       restoreTopics();
-      setState("idle", data.error || "Da ist etwas schiefgegangen.");
-      speakLocal(data.error || "Oh, da hat etwas nicht geklappt.");
+      setChoicesEnabled(true);
+      setState("idle", res.status === 429 && data.error ? data.error : "Da ist etwas schiefgegangen.");
+      speakLocal(res.status === 429 && data.error ? data.error : "Oh, da hat etwas nicht geklappt.");
       return;
     }
     failed = await readEvents(res);
@@ -400,6 +422,7 @@ async function sendTurn(fd) {
     }
     console.error(e);
     restoreTopics();
+    setChoicesEnabled(true);
     setState("idle", "Keine Verbindung. Nochmal versuchen?");
     speakLocal("Oh, das hat nicht geklappt. Nochmal!");
     return;
@@ -409,9 +432,9 @@ async function sendTurn(fd) {
   await playChain;
   keepReply();
   if (state !== "speaking" && state !== "thinking") return; // interrupted by the child
-  if (failed) { restoreTopics(); setState("idle"); return; }
+  if (failed) { restoreTopics(); setChoicesEnabled(true); setState("idle"); return; }
   setState("idle", "Du bist dran!");
-  showChoices(pendingChoices);
+  showChoices(pendingChoices, 2500);
   turnCue();
 }
 
@@ -433,6 +456,7 @@ async function readEvents(res) {
       if (ev.type === "user") addBubble("user", ev.text || "…");
       if (ev.type === "picture") showPicture(ev.emoji, ev.text);
       if (ev.type === "choices") pendingChoices = ev.choices || null;
+      if (ev.type === "echo" && ev.audio) enqueueAudio(ev.audio, false); // the tapped word, as a cue
       if (ev.type === "say") {
         assistantText += (assistantText ? " " : "") + ev.text;
         if (!assistantBubble) assistantBubble = addBubble("assistant", assistantText);
@@ -455,10 +479,7 @@ mic.onclick = () => {
   if (state === "listening") { stopListening(); return; }
   // The child may interrupt: stop talking and listen.
   if (state === "speaking") {
-    if (turnAbort) { turnAbort.interrupted = true; turnAbort.abort(); }
-    stopPlayback();
-    keepReply();
-    setState("idle");
+    interruptPlayback();
     startListening();
     return;
   }
@@ -476,6 +497,7 @@ $("restart").onclick = async () => {
   collecting = null;
   $("picture").hidden = true;
   showChoices(null);
+  pendingChoices = null;
   showTopics(true);
   $("replay").hidden = true;
   $("parentMenu").hidden = true;

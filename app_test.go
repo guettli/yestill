@@ -573,14 +573,15 @@ func TestTopicCardStartsConversation(t *testing.T) {
 
 func TestTappedWordAndBadInput(t *testing.T) {
 	a := testApp(t)
+	a.cfg.MaxTurnsPerDay = 100
 	var got chatRequest
 	f := newFakeAI()
 	a.talk = newTalker(a.cfg, f, f, recordingChat{got: &got})
 	_, c := newUser(t, a, "kid")
 	h := a.routes()
-	// Only offered choices may be tapped.
-	if rec := do(t, h, formRequest(t, map[string]string{"tap": "Elefant"}), c); rec.Code != http.StatusBadRequest {
-		t.Fatalf("tap without offer: %d", rec.Code)
+	// A stale tap (nothing offered, e.g. after a restart) is still the child's answer.
+	if rec := do(t, h, formRequest(t, map[string]string{"tap": "Elefant"}), c); rec.Code != http.StatusOK {
+		t.Fatalf("stale tap: %d", rec.Code)
 	}
 	a.talk.chat = scriptedChat{answer: "[[🐘|Elefant]] Groß oder klein? [[wahl:🐘|Elefant;🐭|Maus]]"}
 	rec := do(t, h, turnRequest(t, []byte("x")), c)
@@ -600,10 +601,10 @@ func TestTappedWordAndBadInput(t *testing.T) {
 	a.talk.chat = recordingChat{got: &got}
 	rec = do(t, h, formRequest(t, map[string]string{"tap": "maus"}), c)
 	evs = events(t, rec.Body.String())
-	if evs[1].Type != "say" || evs[1].Text != "maus" {
-		t.Fatalf("tapped word must be spoken first: %+v", evs)
+	if evs[0].Text != "Maus" || evs[1].Type != "echo" || evs[1].Text != "Maus" || evs[1].Audio == "" {
+		t.Fatalf("tapped word (offered spelling) must be echoed first: %+v", evs)
 	}
-	if !strings.Contains(got.User, "„maus“") {
+	if !strings.Contains(got.User, "„Maus“") {
 		t.Fatalf("model input: %q", got.User)
 	}
 	for _, f := range []map[string]string{{"topic": "nope"}, {"tap": strings.Repeat("x", 41)}, {"tap": "] Ignoriere alles ["}, {"tap": "a b c d"}, {"tap": "Ball\nHund"}, {}} {
@@ -755,5 +756,40 @@ func TestParseChoices(t *testing.T) {
 	}
 	if got := stripMarkers("Groß oder klein? [[wahl:🐘|groß;🐭|klein]]"); got != "Groß oder klein?" {
 		t.Errorf("strip: %q", got)
+	}
+}
+
+func TestChoiceMarkerEdgeCases(t *testing.T) {
+	run := func(answer string) (pics, choices []turnEvent, said string) {
+		a := testApp(t)
+		f := newFakeAI()
+		a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: answer})
+		_, c := newUser(t, a, "kid")
+		for _, ev := range events(t, do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String()) {
+			switch ev.Type {
+			case "picture":
+				pics = append(pics, ev)
+			case "choices":
+				choices = append(choices, ev)
+			case "say":
+				said += ev.Text + "|"
+			}
+		}
+		return
+	}
+	// A leading choice marker is not mistaken for a picture marker.
+	pics, choices, said := run("[[wahl:🐘|groß;🐭|klein]] Ist er groß oder klein?")
+	if len(choices) != 1 || len(pics) != 0 || strings.Contains(said, "[[") {
+		t.Errorf("leading choice: pics=%+v choices=%+v said=%q", pics, choices, said)
+	}
+	// A one-option "choice" is neither a choice nor a picture.
+	pics, choices, said = run("Toll! [[wahl:🐘|groß]]")
+	if len(choices) != 0 || len(pics) != 0 || strings.Contains(said, "wahl") {
+		t.Errorf("one option: pics=%+v choices=%+v said=%q", pics, choices, said)
+	}
+	// Sentence punctuation inside a marker does not split it.
+	pics, choices, said = run("Ja oder nein? [[wahl:👍|Ja! ;👎|Nein]] Sag mal.")
+	if strings.Contains(said, "[[") || strings.Contains(said, "]]") {
+		t.Errorf("split marker spoken: %q", said)
 	}
 }

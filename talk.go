@@ -144,9 +144,14 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if in.newConversation {
 		a.talk.forget(u.ID) // a topic card starts a new conversation
 	}
-	if in.tapped != "" && !a.talk.offered(u.ID, in.tapped) {
-		httpError(w, "not a choice", http.StatusBadRequest)
-		return
+	if in.tapped != "" {
+		// Use the offered spelling. A stale tap (after a restart or a long pause) is still the
+		// child's answer; validTap already limits it to a few plain words.
+		if word, ok := a.talk.offered(u.ID, in.tapped); ok {
+			in.tapped, in.shown, in.model = word, word, fmt.Sprintf(loc.TapFormat, word)
+		} else {
+			log.Printf("tap user=%d: %q was not offered", u.ID, in.tapped)
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
@@ -180,12 +185,11 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	send(turnEvent{Type: "user", Text: userText})
 
 	voice := loc.voice(u.Tempo)
-	if in.tapped != "" {
-		// Say the tapped word aloud: the child hears the model of the word it chose.
-		send(a.talk.sayEvent(ctx, voice, in.tapped))
-	}
 	if userText == "" {
 		send(a.talk.sayEvent(ctx, voice, loc.NotHeard))
+		if cs := a.talk.currentChoices(u.ID); cs != nil {
+			send(choicesEvent(cs)) // offer the pictures again
+		}
 		send(turnEvent{Type: "done"})
 		return
 	}
@@ -206,8 +210,13 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		History: a.talk.history(u.ID),
 		User:    modelText,
 	}
+	var echo string
+	if in.tapped != "" {
+		// The tapped word is spoken first as a cue (not as part of the answer).
+		echo = in.tapped
+	}
 	var firstAudio time.Duration
-	res, err := a.talk.reply(ctx, req, loc, voice, func(ev turnEvent) {
+	res, err := a.talk.reply(ctx, req, loc, voice, echo, func(ev turnEvent) {
 		if firstAudio == 0 && ev.Type == "say" {
 			firstAudio = time.Since(started)
 		}
@@ -295,7 +304,7 @@ type replyResult struct {
 
 // reply streams the chat answer, cuts it into sentences and synthesizes them concurrently while
 // emitting them in order. A leading picture marker is sent as a "picture" event first.
-func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice string, send func(turnEvent)) (replyResult, error) {
+func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice, echo string, send func(turnEvent)) (replyResult, error) {
 	slots := make(chan chan turnEvent, 32)
 	done := make(chan struct{})
 	go func() {
@@ -304,6 +313,16 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice 
 			send(<-slot)
 		}
 	}()
+	if echo != "" {
+		// Synthesized while the model is already thinking.
+		slot := make(chan turnEvent, 1)
+		slots <- slot
+		go func() {
+			ev := t.sayEvent(ctx, voice, echo)
+			ev.Type = "echo"
+			slot <- ev
+		}()
+	}
 	var res replyResult
 	sendPicture := func(p *picture) {
 		slot := make(chan turnEvent, 1)
@@ -316,19 +335,16 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice 
 	}
 	var spoken []string
 	emit := func(sentence string) {
-		if cs := parseChoices(sentence); cs != nil && res.Choices == nil {
+		if cs := parseChoices(sentence); cs != nil && res.Choices == nil && echo == "" {
+			// No choices on the answer to a tap: speech stays the first channel.
 			res.Choices = cs
-			ev := turnEvent{Type: "choices"}
-			for _, c := range cs {
-				ev.Choices = append(ev.Choices, choiceEv{Emoji: c.Emoji, Word: c.Word})
-			}
 			slot := make(chan turnEvent, 1)
-			slot <- ev
+			slot <- choicesEvent(cs)
 			slots <- slot
 		}
 		if res.Picture == nil {
 			// The model may put the marker later than asked; still show it.
-			if p := parseMarker(sentence); p != nil {
+			if p := parseMarker(choicesRe.ReplaceAllString(sentence, "")); p != nil {
 				res.Picture = p
 				sendPicture(p)
 			}
@@ -406,9 +422,20 @@ func (t *talker) sayEvent(ctx context.Context, voice, text string) turnEvent {
 }
 
 // cutSentence returns the first complete sentence in s (ending in . ! or ? followed by whitespace).
+// It never cuts inside a [[…]] marker.
 func cutSentence(s string) (sentence, rest string, ok bool) {
 	runes := []rune(s)
+	inMarker := false
 	for i := 0; i < len(runes)-1; i++ {
+		if runes[i] == '[' && runes[i+1] == '[' {
+			inMarker = true
+		}
+		if inMarker {
+			if runes[i] == ']' && runes[i+1] == ']' {
+				inMarker = false
+			}
+			continue
+		}
 		if !strings.ContainsRune(".!?", runes[i]) || !unicode.IsSpace(runes[i+1]) {
 			continue
 		}
@@ -502,18 +529,37 @@ func (t *talker) setChoices(userID int64, cs []picture) {
 	}
 }
 
-// offered reports whether word is one of the last offered choices.
-func (t *talker) offered(userID int64, word string) bool {
+// offered returns the offered spelling of word if it is one of the last offered choices.
+func (t *talker) offered(userID int64, word string) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	c := t.convs[userID]
-	if c == nil {
-		return false
+	if c == nil || time.Since(c.lastUsed) > conversationIdle {
+		return "", false
 	}
 	for _, p := range c.choices {
 		if strings.EqualFold(p.Word, word) {
-			return true
+			return p.Word, true
 		}
 	}
-	return false
+	return "", false
+}
+
+func choicesEvent(cs []picture) turnEvent {
+	ev := turnEvent{Type: "choices"}
+	for _, c := range cs {
+		ev.Choices = append(ev.Choices, choiceEv{Emoji: c.Emoji, Word: c.Word})
+	}
+	return ev
+}
+
+// currentChoices returns the choices offered with the last answer, if the conversation is active.
+func (t *talker) currentChoices(userID int64) []picture {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := t.convs[userID]
+	if c == nil || time.Since(c.lastUsed) > conversationIdle {
+		return nil
+	}
+	return c.choices
 }

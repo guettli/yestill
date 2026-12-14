@@ -21,7 +21,7 @@ func (p *picture) marker() string {
 	return "[[" + p.Emoji + "|" + p.Word + "]]"
 }
 
-var markerRe = regexp.MustCompile(`\[\[([^\[\]|]{1,24})\|([^\[\]|]{1,40})\]\]`)
+var markerRe = regexp.MustCompile(`\[\[([^\[\]|:]{1,24})\|([^\[\]|]{1,40})\]\]`)
 
 func parseMarker(s string) *picture {
 	m := markerRe.FindStringSubmatch(s)
@@ -58,7 +58,8 @@ func (f *markerFilter) feed(text string) string {
 	if utf8.RuneCountInString(head) < 2 {
 		return ""
 	}
-	if !strings.HasPrefix(head, "[[") {
+	if !strings.HasPrefix(head, "[[") || strings.HasPrefix(head, "[[wahl:") {
+		// No leading picture marker (a choice marker is handled sentence by sentence).
 		f.decided = true
 		return f.buf.String()
 	}
