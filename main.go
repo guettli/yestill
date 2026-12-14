@@ -5,7 +5,6 @@ package main
 
 import (
 	"embed"
-	"errors"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -111,7 +110,7 @@ func main() {
 
 	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)
 	if cfg.AdminSetupToken == "" {
-		log.Println("warning: ADMIN_SETUP_TOKEN is not set; whoever registers first becomes admin")
+		log.Println("warning: ADMIN_SETUP_TOKEN is not set; the first (admin) account cannot be registered (allowed only with FAKE_AI=1)")
 	}
 	go a.janitor()
 	srv := &http.Server{
@@ -129,11 +128,11 @@ func newTalkerFromConfig(cfg config) (*talker, error) {
 		f := newFakeAI()
 		return newTalker(cfg, f, f, f), nil
 	}
-	if cfg.OpenAIKey == "" {
-		return nil, errors.New("OPENAI_API_KEY is required (speech-to-text and text-to-speech); set FAKE_AI=1 to run without AI services")
-	}
-	if os.Getenv("ANTHROPIC_API_KEY") == "" {
-		log.Println("warning: ANTHROPIC_API_KEY is not set; the Anthropic SDK will try other credential sources")
+	if cfg.OpenAIKey == "" || os.Getenv("ANTHROPIC_API_KEY") == "" {
+		// Start anyway so admins can register and set up profiles; every turn reports the problem.
+		log.Println("warning: OPENAI_API_KEY or ANTHROPIC_API_KEY is not set; spoken turns will fail (FAKE_AI=1 runs without AI services)")
+		u := unconfiguredAI{}
+		return newTalker(cfg, u, u, u), nil
 	}
 	audio := &openAIAudio{
 		key:      cfg.OpenAIKey,

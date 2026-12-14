@@ -114,7 +114,7 @@ func (a *app) registerBegin(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if empty && a.cfg.AdminSetupToken != "" && subtle.ConstantTimeCompare([]byte(req.SetupToken), []byte(a.cfg.AdminSetupToken)) != 1 {
+	if empty && !a.firstRegistrationAllowed(req.SetupToken) {
 		httpError(w, "Für den ersten Benutzer (Admin) wird der Einrichtungs-Code gebraucht.", http.StatusForbidden)
 		return
 	}
@@ -349,4 +349,13 @@ func (a *app) adminTranscript(w http.ResponseWriter, r *http.Request, _ *user) {
 		return
 	}
 	writeJSON(w, lines)
+}
+
+// firstRegistrationAllowed decides whether someone may create the very first (admin) account.
+// It fails closed: without ADMIN_SETUP_TOKEN nobody may, except in FAKE_AI development mode.
+func (a *app) firstRegistrationAllowed(token string) bool {
+	if a.cfg.AdminSetupToken == "" {
+		return a.cfg.FakeAI
+	}
+	return subtle.ConstantTimeCompare([]byte(token), []byte(a.cfg.AdminSetupToken)) == 1
 }

@@ -318,3 +318,12 @@ func TestEmptyTranscriptIsArray(t *testing.T) {
 		t.Fatalf("got %q", rec.Body)
 	}
 }
+
+func TestFirstRegistrationFailsClosedWithoutToken(t *testing.T) {
+	a := testApp(t)
+	a.cfg.FakeAI = false
+	req := httptest.NewRequest(http.MethodPost, "/auth/register/begin", strings.NewReader(`{"name":"evil"}`))
+	if rec := do(t, a.routes(), req, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("no token configured: got %d", rec.Code)
+	}
+}
