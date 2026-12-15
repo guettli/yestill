@@ -130,3 +130,5 @@ body.offline #mic { background: #adb5bd; animation: none; }
 .bye-pictures { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
 .again { font-size: 1rem; padding: 8px 16px; border-radius: 14px; opacity: .6; }
 .bye-end { font-size: 2rem; margin: 0; }
+.alert-badge { background: #e03131; color: #fff; border-radius: 10px; padding: 2px 10px; font-weight: 700; }
+.bubble.alert-line { outline: 3px solid #e03131; }

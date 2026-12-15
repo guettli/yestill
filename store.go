@@ -94,6 +94,7 @@ var migrations = []string{
 	 );
 	 ALTER TABLE transcript ADD COLUMN stt_ms INTEGER NOT NULL DEFAULT 0;
 	 ALTER TABLE transcript ADD COLUMN first_token_ms INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE transcript ADD COLUMN alert INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func migrate(db *sql.DB) error {
@@ -406,11 +407,12 @@ type transcriptLine struct {
 	STTMS     int64  `json:"sttMs,omitempty"`
 	TokenMS   int64  `json:"firstTokenMs,omitempty"`
 	Unclear   bool   `json:"unclear,omitempty"` // the AI did not understand this utterance
+	Alert     bool   `json:"alert,omitempty"`   // the parents should know about this
 }
 
 func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
-	rows, err := s.db.Query(`SELECT ts, role, text, latency_ms, unclear, stt_ms, first_token_ms FROM (
-		SELECT id, ts, role, text, latency_ms, unclear, stt_ms, first_token_ms FROM transcript WHERE user_id = ? ORDER BY id DESC LIMIT ?
+	rows, err := s.db.Query(`SELECT ts, role, text, latency_ms, unclear, stt_ms, first_token_ms, alert FROM (
+		SELECT id, ts, role, text, latency_ms, unclear, stt_ms, first_token_ms, alert FROM transcript WHERE user_id = ? ORDER BY id DESC LIMIT ?
 	) ORDER BY id`, userID, limit)
 	if err != nil {
 		return nil, err
@@ -419,7 +421,7 @@ func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
 	out := []transcriptLine{}
 	for rows.Next() {
 		var l transcriptLine
-		if err := rows.Scan(&l.TS, &l.Role, &l.Text, &l.LatencyMS, &l.Unclear, &l.STTMS, &l.TokenMS); err != nil {
+		if err := rows.Scan(&l.TS, &l.Role, &l.Text, &l.LatencyMS, &l.Unclear, &l.STTMS, &l.TokenMS, &l.Alert); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -594,4 +596,19 @@ func (s *store) addAnswer(userID int64, text string, t timings) error {
 	_, err := s.db.Exec(`INSERT INTO transcript(user_id, ts, role, text, latency_ms, stt_ms, first_token_ms) VALUES (?, ?, 'assistant', ?, ?, ?, ?)`,
 		userID, now(), text, t.FirstAudio.Milliseconds(), t.STT.Milliseconds(), t.FirstToken.Milliseconds())
 	return err
+}
+
+// markLastChildLineAlert flags the child's newest line (spoken or tapped) for the parents.
+func (s *store) markLastChildLineAlert(userID int64) error {
+	_, err := s.db.Exec(`UPDATE transcript SET alert = 1 WHERE id =
+		(SELECT MAX(id) FROM transcript WHERE user_id = ? AND role IN ('user', 'tap'))`, userID)
+	return err
+}
+
+// recentAlerts counts the flagged lines of the last days.
+func (s *store) recentAlerts(userID int64, since time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM transcript WHERE user_id = ? AND alert = 1 AND ts >= ?`,
+		userID, since.UTC().Format(time.RFC3339)).Scan(&n)
+	return n, err
 }

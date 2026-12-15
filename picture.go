@@ -36,11 +36,15 @@ func parseMarker(s string) *picture {
 }
 
 // unclearRe is the marker the model adds when it did not understand the child.
-var unclearRe = regexp.MustCompile(`\[\[unklar\]\]`)
+var unclearRe = regexp.MustCompile(`(?i)\[\[\s*unklar\s*\]\]`)
+
+// alertRe is the marker the model adds when the parents should know about something the child
+// said (pain, fear, someone hurting it, wanting to go home).
+var alertRe = regexp.MustCompile(`(?i)\[\[\s*eltern\s*\]\]`)
 
 // stripMarkers removes any picture, choice and unclear markers (also misplaced ones) so they are never spoken.
 func stripMarkers(s string) string {
-	s = unclearRe.ReplaceAllString(choicesRe.ReplaceAllString(s, ""), "")
+	s = alertRe.ReplaceAllString(unclearRe.ReplaceAllString(choicesRe.ReplaceAllString(s, ""), ""), "")
 	return strings.TrimSpace(markerRe.ReplaceAllString(s, ""))
 }
 
@@ -50,6 +54,7 @@ type markerFilter struct {
 	decided bool
 	pic     *picture
 	unclear bool // the answer started with [[unklar]]
+	alert   bool // the answer started with [[eltern]]
 }
 
 // feed returns text that is ready to be spoken; it holds back the beginning until it knows
@@ -63,12 +68,17 @@ func (f *markerFilter) feed(text string) string {
 	if utf8.RuneCountInString(head) < 2 {
 		return ""
 	}
-	if strings.HasPrefix(head, "[[unklar]]") {
-		// Not a picture marker: note it, drop it and keep looking for the picture marker.
-		f.unclear = true
-		rest := strings.TrimPrefix(head, "[[unklar]]")
-		f.buf.Reset()
-		return f.feed(rest)
+	for _, flag := range []struct {
+		re  *regexp.Regexp
+		set *bool
+	}{{unclearRe, &f.unclear}, {alertRe, &f.alert}} {
+		if loc := flag.re.FindStringIndex(head); loc != nil && loc[0] == 0 {
+			// Not a picture marker: note it, drop it and keep looking for the picture marker.
+			*flag.set = true
+			rest := head[loc[1]:]
+			f.buf.Reset()
+			return f.feed(rest)
+		}
 	}
 	if !strings.HasPrefix(head, "[[") || strings.HasPrefix(head, "[[wahl:") {
 		// No leading picture marker (a choice marker is handled sentence by sentence).

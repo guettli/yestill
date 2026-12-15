@@ -305,6 +305,7 @@ func (a *app) adminUsers(w http.ResponseWriter, r *http.Request, _ *user) {
 		*user
 		TodayNote     string `json:"todayNote"`
 		YesterdayNote string `json:"yesterdayNote"`
+		Alerts        int    `json:"alerts"` // flagged child lines in the last 7 days
 	}
 	out := make([]adminUser, 0, len(users))
 	today, yesterday := dayKey(noonDaysAgo(time.Now(), 0)), dayKey(noonDaysAgo(time.Now(), 1))
@@ -319,7 +320,12 @@ func (a *app) adminUsers(w http.ResponseWriter, r *http.Request, _ *user) {
 			httpError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		out = append(out, adminUser{user: u, TodayNote: t, YesterdayNote: y})
+		alerts, err := a.db.recentAlerts(u.ID, time.Now().AddDate(0, 0, -7))
+		if err != nil {
+			httpError(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		out = append(out, adminUser{user: u, TodayNote: t, YesterdayNote: y, Alerts: alerts})
 	}
 	writeJSON(w, out)
 }

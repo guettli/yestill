@@ -1177,3 +1177,33 @@ func TestUsageAndTimingsAreRecorded(t *testing.T) {
 		t.Fatalf("admin usage: %s", rec.Body)
 	}
 }
+
+func TestAnswerIsCappedAndAlertFlagged(t *testing.T) {
+	run := func(answer string) (string, []transcriptLine) {
+		a := testApp(t)
+		f := newFakeAI()
+		a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: answer})
+		u, c := newUser(t, a, "kid")
+		body := do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String()
+		lines, _ := a.db.transcript(u.ID, 5)
+		return body, lines
+	}
+	// A rambling answer is cut after three sentences.
+	body, lines := run("[[⚽|Ball]] Eins. Zwei. Drei. Vier. Fünf.")
+	if strings.Contains(body, "Vier") || !strings.HasSuffix(lines[1].Text, "(gekürzt)") {
+		t.Fatalf("not capped: %s %+v", body, lines)
+	}
+	// An answer for the parents' attention may be longer, and the child line is flagged.
+	body, lines = run("[[ Eltern ]] [[🩹|Pflaster]] Oh, das tut weh. Ich bin bei dir. Das ist schlimm. Sag das gleich Mama oder Papa.")
+	if !strings.Contains(body, "Sag das gleich Mama oder Papa.") || strings.Contains(strings.ToLower(body), "eltern") || !lines[0].Alert {
+		t.Fatalf("alert answer: %s %+v", body, lines)
+	}
+}
+
+func TestLeadingAlertMarker(t *testing.T) {
+	var f markerFilter
+	out := f.feed("[[eltern]] [[🩹|Pflaster]] Oh je.") + f.flush()
+	if !f.alert || f.pic == nil || strings.Contains(out, "[[") {
+		t.Fatalf("alert=%v pic=%v out=%q", f.alert, f.pic, out)
+	}
+}
