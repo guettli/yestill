@@ -46,6 +46,7 @@ function card(u) {
       <button data-act="admin">${u.isAdmin ? "Admin entziehen" : "Zum Admin machen"}</button>
       <button data-act="transcript">Gespräche anzeigen</button>
       <button data-act="memories">Notizen &amp; Erinnerungen</button>
+      <a href="/report.html?user=${u.id}"><button>Bericht</button></a>
     </div>
     <label class="muted">Heute erlebt (gilt heute und morgen als „gestern“; hilft der KI zu verstehen, was das Kind meint)</label>
     <textarea rows="2" name="todayNote" maxlength="500" placeholder="Zoo mit Oma. Elefant war riesig. Pommes gegessen.">${esc(u.todayNote || "")}</textarea>

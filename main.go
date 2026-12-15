@@ -187,6 +187,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/users/{id}", a.requireAdmin(a.adminUpdateUser))
 	mux.HandleFunc("GET /api/admin/users/{id}/transcript", a.requireAdmin(a.adminTranscript))
 	mux.HandleFunc("GET /api/admin/users/{id}/memories", a.requireAdmin(a.adminMemories))
+	mux.HandleFunc("GET /api/admin/users/{id}/report", a.requireAdmin(a.adminReport))
 	mux.HandleFunc("POST /api/admin/users/{id}/day-note", a.requireAdmin(a.adminSetDayNote))
 	mux.HandleFunc("POST /api/admin/memories/{id}/delete", a.requireAdmin(a.adminDeleteMemory))
 
