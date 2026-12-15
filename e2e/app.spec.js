@@ -128,6 +128,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#byeScreen")).toBeVisible({ timeout: 15_000 });
   await expect(kid.locator("#byePictures .choice")).not.toHaveCount(0);
   await expect(kid.locator("#byePictures")).toContainText("Ball");
+  await expect(kid.locator("#log")).toBeHidden();
   const before = Number(await kid.locator("#mic").getAttribute("data-plays"));
   await kid.locator("#byePictures .choice", { hasText: "Ball" }).click();
   await expect(kid.locator("#mic")).toHaveAttribute("data-plays", String(before + 1));

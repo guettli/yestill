@@ -548,6 +548,7 @@ function showGoodbye() {
     box.appendChild(b);
   }
   document.querySelector(".stage").hidden = true;
+  logEl.hidden = true; // a calm end: only today's pictures
   $("byeScreen").hidden = false;
 }
 
@@ -681,6 +682,7 @@ $("restart").onclick = async () => {
   $("byeScreen").hidden = true;
   document.querySelector(".stage").hidden = false;
   document.querySelector(".controls").hidden = false;
+  updText();
   lastReply = [];
   collecting = null;
   $("picture").hidden = true;
