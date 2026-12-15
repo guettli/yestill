@@ -46,6 +46,7 @@ Kurze Aufgaben mit Bildern zum Antippen oder Sagen („🎤 Sag es!“), in Rund
 | 😄 Gefühle | „Wer ist traurig?“, dann Situationen: „Lea hat ihr Eis fallen lassen. Wie fühlt sich Lea?“ |
 | 🐄 Tiergeräusche | „Wer macht Muh?“ |
 | 🧺 Was passt? | „Was kann man essen?“ |
+| 🗣️ Was ist das? | Bild benennen: das Kind **sagt** das Wort (Stufe 2: „Was sagt die Kuh?“); geschriebene Wörter nur als Hilfe |
 
 - **Wiederholung wie bei Anki:** Jede Aufgabe hat pro Kind eine Lernbox. Gelöst → kommt viel
   später wieder (1, 3, 7, 21, 60, 180 Tage). Nicht gelöst → bald wieder. Neue Stufen öffnen

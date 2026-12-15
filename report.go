@@ -190,7 +190,18 @@ var germanEndings = []string{"", "e", "en", "er", "es", "n", "s", "ern"}
 // foldWord lowercases and folds umlauts and ß, so "Bälle" can match "Ball".
 func foldWord(w string) string {
 	w = strings.ToLower(strings.TrimFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }))
-	return strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "ß", "ss").Replace(w)
+	w = strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "ß", "ss").Replace(w)
+	// Runs of the same letter count once ("Muuuh" = "Muh"), on both sides of a comparison.
+	var b strings.Builder
+	var last rune
+	for i, r := range w {
+		if i > 0 && r == last {
+			continue
+		}
+		b.WriteRune(r)
+		last = r
+	}
+	return b.String()
 }
 
 // saysWord reports whether the utterance contains the target word or phrase as whole words,

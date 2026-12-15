@@ -25,6 +25,8 @@
   .gchoice.dim { opacity: .45; }
   .gchoices.locked .gchoice { pointer-events: none; }
   .say { font-size: 1.4rem; padding: 12px 26px; border-radius: 20px; }
+  .say.big-say { font-size: 2rem; padding: 18px 36px; background: var(--accent); color: #fff; border: none; }
+  .help { font-size: 1.1rem; padding: 8px 18px; border-radius: 16px; opacity: .8; }
   .say.listening { background: var(--listen); color: #fff; border-color: var(--listen); animation: pulse 1.2s infinite; }
   .gchoices.locked ~ .say:not(.listening) { opacity: .5; }
   .count-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
@@ -58,6 +60,7 @@
     <div class="prompt" id="prompt"></div>
     <div class="gchoices" id="choices"></div>
     <button id="say" class="say" hidden>🎤 Sag es!</button>
+    <button id="help" class="help" hidden>💡 Hilfe</button>
     <div id="heard" class="muted"></div>
     <div id="star" class="big" hidden>⭐</div>
   </section>
@@ -76,7 +79,8 @@
 <script src="/feedback.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-let ctx, current = null, promptAudio = null, questionAudio = null, skill = "", rightCount = 0;
+let ctx, current = null, promptAudio = null, questionAudio = null, helpAudio = null, skill = "", rightCount = 0;
+const hasMic = () => !!(window.MediaRecorder && navigator.mediaDevices) && !micDenied;
 
 function audioCtx() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -183,11 +187,12 @@ function dots(count, of) {
 
 async function next(fresh) {
   let data;
-  try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}skill=${encodeURIComponent(skill)}`); } catch (e) { $("err").textContent = e.message; return; }
+  try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}${hasMic() ? "" : "mic=0&"}skill=${encodeURIComponent(skill)}`); } catch (e) { $("err").textContent = e.message; return; }
   if (data.done) { finish(); return; }
   current = data.task;
   promptAudio = data.audio;
   questionAudio = data.questionAudio || null;
+  helpAudio = data.helpAudio || null;
   dots(data.count, data.of);
   $("pick").hidden = true; $("end").hidden = true; $("play").hidden = false;
   const v = $("visual");
@@ -197,6 +202,11 @@ async function next(fresh) {
   else if (current.big) { const b = document.createElement("div"); b.className = "big"; b.textContent = current.big; v.appendChild(b); }
   $("prompt").textContent = current.prompt;
   $("heard").textContent = "";
+  // Naming tasks: say the word; the written choices are a help on request.
+  $("choices").hidden = !!current.speakOnly;
+  $("help").hidden = !current.speakOnly;
+  $("say").classList.toggle("big-say", !!current.speakOnly);
+  if (current.speakOnly && !hasMic()) { $("choices").hidden = false; $("help").hidden = true; } // tapping is the only way
   $("say").hidden = !(window.MediaRecorder && navigator.mediaDevices);
   const box = $("choices");
   box.innerHTML = "";
@@ -226,7 +236,7 @@ async function choose(id, btn) {
   box.classList.add("locked");
   let res;
   try {
-    res = await api("/api/game/answer", { key: current.key, choice: id });
+    res = await api("/api/game/answer", { key: current.key, choice: id, noMic: !hasMic() });
   } catch (e) {
     // e.g. the server was restarted and forgot the task: just go on with a new one.
     next(false);
@@ -310,6 +320,7 @@ async function sayAnswer() {
   if (!res || current.key !== key) { box.classList.remove("locked"); return; }
   if (res.understood === false) {
     $("heard").textContent = res.heard ? "„" + res.heard + "“" : "";
+    showHelp(); // after a try, the written words help (errorless)
     await play(res.audio);
     box.classList.remove("locked"); // tap instead
     return;
@@ -363,6 +374,9 @@ function finish() {
 
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
 $("say").onclick = sayAnswer;
+function showHelp() { $("choices").hidden = false; $("help").hidden = true; }
+// Help says the two words ("Ist das ein Hund oder eine Katze?") and shows them written.
+$("help").onclick = () => { audioCtx(); showHelp(); play(helpAudio); };
 
 // The feedback dialog stops a running spoken answer (discarded) and the voice.
 window.feedbackOpened = () => {

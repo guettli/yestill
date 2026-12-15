@@ -44,9 +44,18 @@ func (s *store) gameCards(userID int64) ([]gameCard, error) {
 	return out, rows.Err()
 }
 
+// Outcomes of a task.
+const (
+	answerRight  = "right"
+	answerWrong  = "wrong"
+	answerHelped = "helped" // a speak-only task solved by tapping the help
+)
+
 // recordAnswer moves the card to its next box and logs the answer. A reward task (an easy card
-// after a miss, answered before it was due) keeps its box so its schedule is not stretched.
-func (s *store) recordAnswer(userID int64, t gameTask, choice string, correct, reward bool, now time.Time) error {
+// after a miss, answered before it was due) keeps its box so its schedule is not stretched. A
+// helped answer moves a card up to box 2 at most: only saying it moves it further.
+func (s *store) recordAnswer(userID int64, t gameTask, choice, outcome string, reward bool, now time.Time) error {
+	correct := outcome == answerRight
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -58,7 +67,12 @@ func (s *store) recordAnswer(userID int64, t gameTask, choice string, correct, r
 		return err
 	}
 	var due string
-	if reward && correct && box > 0 {
+	if outcome == answerHelped {
+		if box < 2 {
+			box++
+		}
+		due = now.Add(boxIntervals[box]).UTC().Format(time.RFC3339)
+	} else if reward && correct && box > 0 {
 		if err := tx.QueryRow(`SELECT due FROM game_cards WHERE user_id = ? AND key = ?`, userID, t.Key).Scan(&due); err != nil {
 			return err
 		}
@@ -67,9 +81,10 @@ func (s *store) recordAnswer(userID int64, t gameTask, choice string, correct, r
 		due = now.Add(boxIntervals[box]).UTC().Format(time.RFC3339)
 	}
 	c, l := 0, 0
-	if correct {
+	switch outcome {
+	case answerRight:
 		c = 1
-	} else {
+	case answerWrong:
 		l = 1
 	}
 	if _, err := tx.Exec(`INSERT INTO game_cards(user_id, key, skill, level, box, due, reps, lapses, correct, last_ts)
@@ -80,7 +95,7 @@ func (s *store) recordAnswer(userID int64, t gameTask, choice string, correct, r
 		return err
 	}
 	if _, err := tx.Exec(`INSERT INTO game_log(user_id, ts, key, choice, correct) VALUES (?, ?, ?, ?, ?)`,
-		userID, now.UTC().Format(time.RFC3339), t.Key, choice, correct); err != nil {
+		userID, now.UTC().Format(time.RFC3339), t.Key, choice, outcome != answerWrong); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -112,22 +127,31 @@ func unlockedLevel(s *gameSkill, cards []gameCard) int {
 }
 
 type gameSession struct {
-	current   *gameTask
-	reward    bool // the current task is an easy one after a miss: does not move its box
-	lastMiss  bool
-	missesRow int
-	count     int
-	skillIdx  int
-	recent    []string // keys of the last tasks, to avoid repeats
+	speakCount int // speak-only tasks in this round
+	current    *gameTask
+	reward     bool // the current task is an easy one after a miss: does not move its box
+	lastMiss   bool
+	missesRow  int
+	count      int
+	skillIdx   int
+	recent     []string // keys of the last tasks, to avoid repeats
 }
 
 // chooseNext picks the next card: after a miss something the child knows well; otherwise due
 // cards first, then a new card from the next skill in turn (variety), at its unlocked level.
-func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string) string {
+func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string, noSpeak bool) string {
 	skills := gameSkills
 	if s := skillByID(only); s != nil {
 		skills = []*gameSkill{s}
+	} else if noSpeak {
+		skills = nil
+		for _, s := range gameSkills {
+			if !s.SpeakOnly {
+				skills = append(skills, s)
+			}
+		}
 	}
+	speakOnly := func(id string) bool { s := skillByID(id); return s != nil && s.SpeakOnly }
 	inSkills := func(c gameCard) bool {
 		for _, s := range skills {
 			if s.ID == c.Skill {
@@ -142,7 +166,7 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string)
 		// Success first: the best known card (highest box, fewest misses, lowest level).
 		var best *gameCard
 		for i, c := range cards {
-			if !inSkills(c) || c.Box < 2 || recent(c.Key) {
+			if !inSkills(c) || c.Box < 2 || recent(c.Key) || speakOnly(c.Skill) {
 				continue
 			}
 			if best == nil || c.Box > best.Box || c.Box == best.Box && (c.Lapses < best.Lapses ||
@@ -154,7 +178,16 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string)
 			sess.reward = true
 			return best.Key
 		}
-		s := skills[rand.IntN(len(skills))]
+		var easy []*gameSkill
+		for _, s := range skills {
+			if !s.SpeakOnly {
+				easy = append(easy, s)
+			}
+		}
+		if len(easy) == 0 {
+			easy = skills
+		}
+		s := easy[rand.IntN(len(easy))]
 		items := s.items(1)
 		return cardKey(s.ID, 1, items[rand.IntN(len(items))])
 	}
@@ -263,8 +296,11 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	sess := a.games.session(u.ID)
 	a.games.mu.Lock()
 	if r.URL.Query().Get("new") == "1" {
-		sess.count, sess.lastMiss, sess.missesRow, sess.recent = 0, false, 0, nil
+		sess.count, sess.lastMiss, sess.missesRow, sess.recent, sess.speakCount = 0, false, 0, nil, 0
 	}
+	only := r.URL.Query().Get("skill")
+	// No microphone: no naming tasks. Mixed rounds: at most two of them.
+	noSpeak := r.URL.Query().Get("mic") == "0" || only == "" && sess.speakCount >= 2
 	// A round ends after its tasks, or early after three misses in a row (stop while it's fun).
 	if sess.count >= gameSessionLength || sess.missesRow >= 3 {
 		a.games.mu.Unlock()
@@ -272,7 +308,7 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	sess.reward = false
-	key := chooseNext(sess, cards, now, r.URL.Query().Get("skill"))
+	key := chooseNext(sess, cards, now, only, noSpeak)
 	t, ok := buildTask(key, now)
 	if !ok {
 		a.games.mu.Unlock()
@@ -290,6 +326,9 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	t.Choices = shuffled(t.Choices)
 	sess.current = &t
+	if t.SpeakOnly {
+		sess.speakCount++
+	}
 	sess.recent = append(sess.recent, key)
 	if len(sess.recent) > 4 {
 		sess.recent = sess.recent[1:]
@@ -299,6 +338,9 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	loc := localeFor(u.Lang)
 	prompt := a.gameSay(r, u, loc.voice(u.Tempo), t.Prompt)
 	out := map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": gameSessionLength}
+	if t.help != "" {
+		out["helpAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), t.help).Audio
+	}
 	if t.Question != "" {
 		out["questionAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), t.Question).Audio
 	}
@@ -327,12 +369,13 @@ func (a *app) gameAnswer(w http.ResponseWriter, r *http.Request, u *user) {
 	var req struct {
 		Key    string `json:"key"`
 		Choice string `json:"choice"`
+		NoMic  bool   `json:"noMic"` // the device cannot record: a tap is the only way to answer
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		httpError(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	a.answerTask(w, r, u, req.Key, req.Choice, false, "")
+	a.answerTask(w, r, u, req.Key, req.Choice, req.NoMic, "")
 }
 
 // answerOf returns the right answer of the child's current task, if key is that task.
@@ -348,6 +391,7 @@ func answerOf(a *app, userID int64, key string) string {
 
 // answerTask records the child's answer (tapped, or spoken and recognised) and returns feedback.
 func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, choice string, spoken bool, heard string) {
+	// spoken is also true for a tap on a device without a microphone (it is the child's best way).
 	req := struct{ Key, Choice string }{key, choice}
 	sess := a.games.session(u.ID)
 	a.games.mu.Lock()
@@ -358,6 +402,9 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 		return
 	}
 	correct := req.Choice == t.answer
+	// A speak-only task solved by tapping the help is "helped": friendly, but not yet solved,
+	// so it comes back soon to be said.
+	helped := t.SpeakOnly && !spoken && correct
 	reward := sess.reward
 	sess.current = nil
 	sess.lastMiss = !correct
@@ -373,7 +420,17 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	if spoken {
 		logged = "🎤 " + logged + " („" + firstRunes(heard, 60) + "“)" // what was heard, for the parents
 	}
-	if err := a.db.recordAnswer(u.ID, *t, logged, correct, reward, time.Now()); err != nil {
+	if helped {
+		logged = "💡 " + logged
+	}
+	outcome := answerWrong
+	switch {
+	case helped:
+		outcome = answerHelped
+	case correct:
+		outcome = answerRight
+	}
+	if err := a.db.recordAnswer(u.ID, *t, logged, outcome, reward, time.Now()); err != nil {
 		log.Printf("game: %v", err)
 	}
 	// Always positive. Right: praise, then the answer as a sentence. Not right: "Schau mal: …"
@@ -383,11 +440,16 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	p := praise[rand.IntN(len(praise))]
 	var clips []string
 	text := p + " " + t.said
-	if correct && spoken {
+	if correct && spoken && heard != "" {
 		// Saying it is the real goal: extra praise for speaking.
 		p = "Super gesagt!"
 		text = p + " " + t.said
 		clips = []string{a.gameSay(r, u, voice, p).Audio, a.gameSay(r, u, voice, t.said).Audio}
+	} else if helped {
+		// Model the word and invite saying it, without pressure.
+		invite := "Sag du mal: " + t.answer + "!"
+		text = "Ja! " + t.said + " " + invite
+		clips = []string{a.gameSay(r, u, voice, "Ja!").Audio, a.gameSay(r, u, voice, t.said).Audio, a.gameSay(r, u, voice, invite).Audio}
 	} else if correct {
 		clips = []string{a.gameSay(r, u, voice, p).Audio, a.gameSay(r, u, voice, t.said).Audio}
 	} else {
@@ -516,8 +578,14 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 		a.answerTask(w, r, u, key, id, true, strings.TrimSpace(heard))
 		return
 	}
+	hint := loc.GameTapHint
+	a.games.mu.Lock()
+	if cur := sess.current; cur != nil && cur.help != "" {
+		hint = "Hör mal: " + cur.help // naming: the two words, said
+	}
+	a.games.mu.Unlock()
 	writeJSON(w, map[string]any{"understood": false, "heard": strings.TrimSpace(heard),
-		"audio": a.gameSay(r, u, loc.voice(u.Tempo), loc.GameTapHint).Audio})
+		"audio": a.gameSay(r, u, loc.voice(u.Tempo), hint).Audio})
 }
 
 // matchSpokenChoice returns the choice the utterance names, if exactly one matches.
@@ -545,7 +613,11 @@ func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
 // number words ("halb 4", "3 Uhr"), the hour without "Uhr" ("drei" for "drei Uhr", but not "ein",
 // which is in many sentences), and "ein"/"eine" for one thing when counting.
 func spokenForms(c gameChoice) []string {
-	forms := []string{c.Label, c.ID}
+	forms := append([]string{c.Label, c.ID}, c.Alt...)
+	// A doubled sound ("Wau wau") may be said once or written together.
+	if f := strings.Fields(c.Label); len(f) == 2 && strings.EqualFold(f[0], f[1]) {
+		forms = append(forms, f[0], f[0]+strings.ToLower(f[1]))
+	}
 	if strings.HasSuffix(c.Label, " Uhr") && c.Label != "ein Uhr" {
 		forms = append(forms, strings.TrimSuffix(c.Label, " Uhr"))
 	}

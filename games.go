@@ -18,6 +18,7 @@ type gameChoice struct {
 	Label string     `json:"label"`
 	Emoji string     `json:"emoji,omitempty"`
 	Scene *gameScene `json:"scene,omitempty"` // for "where" tasks
+	Alt   []string   `json:"-"`               // other words a child may say for it ("Wauwau")
 	Clock *gameClock `json:"clock,omitempty"`
 }
 
@@ -46,11 +47,15 @@ type gameTask struct {
 	Big    string     `json:"big,omitempty"`   // big text or emoji above the choices
 	Clock  *gameClock `json:"clock,omitempty"` // clock to read
 	Count  *gameCount `json:"count,omitempty"` // things to count, shown in a dice-like pattern
+	// SpeakOnly tasks are answered by speaking; the choices are a help shown on request, and a
+	// tapped answer counts as "helped", not as solved.
+	SpeakOnly bool `json:"speakOnly,omitempty"`
 	// Question is the part of a long prompt that 🔁 repeats (stories).
 	Question string       `json:"question,omitempty"`
 	Choices  []gameChoice `json:"choices"`
 	answer   string       // id of the right choice
 	said     string       // the right answer as a sentence, for feedback
+	help     string       // spoken help for speak-only tasks ("Ist das ein Hund oder eine Katze?")
 }
 
 type gameSkill struct {
@@ -58,6 +63,9 @@ type gameSkill struct {
 	Emoji  string
 	Label  string
 	Levels int
+	// SpeakOnly skills are answered by speaking (naming). They are never used as the easy task
+	// after a miss, at most twice in a mixed round, and not at all without a microphone.
+	SpeakOnly bool
 	// items returns all item ids of a level (stable), make builds the task for one.
 	items func(level int) []string
 	make  func(level int, item string, now time.Time) gameTask
