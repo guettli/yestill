@@ -406,6 +406,12 @@ function showTopics(show) {
       };
       box.appendChild(b);
     }
+    // The games live on their own page.
+    const g = document.createElement("a");
+    g.href = "/games.html";
+    g.className = "topic";
+    g.innerHTML = `<span class="topic-emoji">🎲</span><span class="topic-label">Spiele</span>`;
+    box.appendChild(g);
   }
   box.hidden = !show || !topics.length;
 }

@@ -184,6 +184,19 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(tillCard.locator("[name=tempo]")).toHaveValue("sehr langsam");
   await expect(tillCard.locator("[name=todayNote]")).toHaveValue("Zoo mit Oma.");
 
+  // Games: a round of eight tasks, always ending with stars.
+  await kid.goto("/games.html");
+  await kid.locator(".topic", { hasText: "Uhr" }).click();
+  await expect(kid.locator("svg.clock")).toBeVisible();
+  for (let i = 0; i < 8; i++) {
+    await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });
+    await kid.locator(".gchoice").first().click();
+    await expect(kid.locator(".gchoice.right")).toHaveCount(1);
+  }
+  await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
+  await expect(kid.locator("#stars")).toContainText("⭐");
+  await kid.goto("/talk.html");
+
   // Passkey login works after logout.
   // Logout sits in the parent menu, which opens only on a long press.
   await kid.locator("#gear").click({ delay: 1200 });

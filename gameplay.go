@@ -1,0 +1,366 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log"
+	"math/rand/v2"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+)
+
+type gameCard struct {
+	Key     string
+	Skill   string
+	Level   int
+	Box     int
+	Due     time.Time
+	Reps    int
+	Lapses  int
+	Correct int
+}
+
+func (s *store) gameCards(userID int64) ([]gameCard, error) {
+	rows, err := s.db.Query(`SELECT key, skill, level, box, due, reps, lapses, correct FROM game_cards WHERE user_id = ?`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []gameCard
+	for rows.Next() {
+		var c gameCard
+		var due string
+		if err := rows.Scan(&c.Key, &c.Skill, &c.Level, &c.Box, &due, &c.Reps, &c.Lapses, &c.Correct); err != nil {
+			return nil, err
+		}
+		c.Due, _ = time.Parse(time.RFC3339, due)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// recordAnswer moves the card to its next box and logs the answer.
+func (s *store) recordAnswer(userID int64, t gameTask, choice string, correct bool, now time.Time) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	box := 0
+	err = tx.QueryRow(`SELECT box FROM game_cards WHERE user_id = ? AND key = ?`, userID, t.Key).Scan(&box)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	box = nextBox(box, correct)
+	due := now.Add(boxIntervals[box]).UTC().Format(time.RFC3339)
+	c, l := 0, 0
+	if correct {
+		c = 1
+	} else {
+		l = 1
+	}
+	if _, err := tx.Exec(`INSERT INTO game_cards(user_id, key, skill, level, box, due, reps, lapses, correct, last_ts)
+		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+		ON CONFLICT(user_id, key) DO UPDATE SET box = excluded.box, due = excluded.due, reps = reps + 1,
+			lapses = lapses + excluded.lapses, correct = correct + excluded.correct, last_ts = excluded.last_ts`,
+		userID, t.Key, t.Skill, t.Level, box, due, l, c, now.UTC().Format(time.RFC3339)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO game_log(user_id, ts, key, choice, correct) VALUES (?, ?, ?, ?, ?)`,
+		userID, now.UTC().Format(time.RFC3339), t.Key, choice, correct); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ---- choosing the next task
+
+const (
+	gameSessionLength = 8 // tasks per round
+	unlockAfter       = 3 // cards of a level that must be solved twice before the next level opens
+)
+
+// unlockedLevel is the highest level of a skill the child may get new tasks from.
+func unlockedLevel(s *gameSkill, cards []gameCard) int {
+	level := 1
+	for level < s.Levels {
+		secure := 0
+		for _, c := range cards {
+			if c.Skill == s.ID && c.Level == level && c.Box >= 3 {
+				secure++
+			}
+		}
+		if secure < unlockAfter {
+			break
+		}
+		level++
+	}
+	return level
+}
+
+type gameSession struct {
+	current  *gameTask
+	lastMiss bool
+	count    int
+	skillIdx int
+	recent   []string // keys of the last tasks, to avoid repeats
+}
+
+// chooseNext picks the next card: after a miss something the child knows well; otherwise due
+// cards first, then a new card from the next skill in turn (variety), at its unlocked level.
+func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string) string {
+	skills := gameSkills
+	if s := skillByID(only); s != nil {
+		skills = []*gameSkill{s}
+	}
+	inSkills := func(c gameCard) bool {
+		for _, s := range skills {
+			if s.ID == c.Skill {
+				return true
+			}
+		}
+		return false
+	}
+	recent := func(k string) bool { return contains(sess.recent, k) }
+
+	if sess.lastMiss {
+		// Success first: a card solved securely before, else the easiest new task.
+		var known []gameCard
+		for _, c := range cards {
+			if inSkills(c) && c.Box >= 2 && !recent(c.Key) {
+				known = append(known, c)
+			}
+		}
+		if len(known) > 0 {
+			return known[rand.IntN(len(known))].Key
+		}
+		s := skills[rand.IntN(len(skills))]
+		items := s.items(1)
+		return cardKey(s.ID, 1, items[rand.IntN(len(items))])
+	}
+
+	// Due cards, oldest due first.
+	var due *gameCard
+	for i, c := range cards {
+		if inSkills(c) && !c.Due.After(now) && !recent(c.Key) && (due == nil || c.Due.Before(due.Due)) {
+			due = &cards[i]
+		}
+	}
+	if due != nil {
+		return due.Key
+	}
+
+	// A new card from the next skill in turn.
+	have := map[string]bool{}
+	for _, c := range cards {
+		have[c.Key] = true
+	}
+	for range skills {
+		s := skills[sess.skillIdx%len(skills)]
+		sess.skillIdx++
+		level := unlockedLevel(s, cards)
+		var fresh []string
+		for _, it := range s.items(level) {
+			k := cardKey(s.ID, level, it)
+			if !have[k] && !recent(k) {
+				fresh = append(fresh, k)
+			}
+		}
+		if len(fresh) > 0 {
+			return fresh[rand.IntN(len(fresh))]
+		}
+	}
+
+	// Everything seen and nothing due: practise the card that is due next.
+	var next *gameCard
+	for i, c := range cards {
+		if inSkills(c) && !recent(c.Key) && (next == nil || c.Due.Before(next.Due)) {
+			next = &cards[i]
+		}
+	}
+	if next != nil {
+		return next.Key
+	}
+	s := skills[0]
+	return cardKey(s.ID, 1, s.items(1)[0])
+}
+
+// ---- HTTP
+
+type gamer struct {
+	mu       sync.Mutex
+	sessions map[int64]*gameSession
+}
+
+func newGamer() *gamer { return &gamer{sessions: map[int64]*gameSession{}} }
+
+func (g *gamer) session(userID int64) *gameSession {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.sessions[userID]
+	if s == nil {
+		s = &gameSession{skillIdx: rand.IntN(len(gameSkills))}
+		g.sessions[userID] = s
+	}
+	return s
+}
+
+// praise is said after a right answer; the right answer as a sentence follows.
+var praise = []string{"Super!", "Richtig!", "Toll gemacht!", "Ja, genau!", "Prima!", "Klasse!"}
+
+type gameSkillInfo struct {
+	ID    string `json:"id"`
+	Emoji string `json:"emoji"`
+	Label string `json:"label"`
+}
+
+func (a *app) gameSkillsList(w http.ResponseWriter, r *http.Request, u *user) {
+	out := []gameSkillInfo{}
+	for _, s := range gameSkills {
+		out = append(out, gameSkillInfo{s.ID, s.Emoji, s.Label})
+	}
+	writeJSON(w, out)
+}
+
+// gameNext returns the next task with its prompt spoken in the child's voice.
+func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
+	sess := a.games.session(u.ID)
+	a.games.mu.Lock()
+	if r.URL.Query().Get("new") == "1" {
+		sess.count, sess.lastMiss, sess.recent = 0, false, nil
+	}
+	done := sess.count >= gameSessionLength
+	a.games.mu.Unlock()
+	if done {
+		writeJSON(w, map[string]any{"done": true})
+		return
+	}
+	cards, err := a.db.gameCards(u.ID)
+	if err != nil {
+		httpError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	now := time.Now()
+	a.games.mu.Lock()
+	key := chooseNext(sess, cards, now, r.URL.Query().Get("skill"))
+	t, ok := buildTask(key, now)
+	if !ok {
+		a.games.mu.Unlock()
+		httpError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	sess.current = &t
+	sess.recent = append(sess.recent, key)
+	if len(sess.recent) > 4 {
+		sess.recent = sess.recent[1:]
+	}
+	a.games.mu.Unlock()
+	loc := localeFor(u.Lang)
+	prompt := a.cachedSay(r, u, loc.voice(u.Tempo), t.Prompt)
+	writeJSON(w, map[string]any{"task": t, "audio": prompt.Audio, "count": sess.count, "of": gameSessionLength})
+}
+
+func (a *app) gameAnswer(w http.ResponseWriter, r *http.Request, u *user) {
+	var req struct {
+		Key    string `json:"key"`
+		Choice string `json:"choice"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		httpError(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	sess := a.games.session(u.ID)
+	a.games.mu.Lock()
+	t := sess.current
+	if t == nil || t.Key != req.Key {
+		a.games.mu.Unlock()
+		httpError(w, "no such task", http.StatusConflict)
+		return
+	}
+	correct := req.Choice == t.answer
+	sess.current = nil
+	sess.lastMiss = !correct
+	sess.count++
+	a.games.mu.Unlock()
+
+	if err := a.db.recordAnswer(u.ID, *t, req.Choice, correct, time.Now()); err != nil {
+		log.Printf("game: %v", err)
+	}
+	// Always positive: praise, or "Fast!" with the right answer.
+	text := praise[rand.IntN(len(praise))] + " " + t.said
+	if !correct {
+		text = "Fast! Schau mal: " + t.said
+	}
+	loc := localeFor(u.Lang)
+	ev := a.cachedSay(r, u, loc.voice(u.Tempo), text)
+	writeJSON(w, map[string]any{"correct": correct, "answer": t.answer, "text": text, "audio": ev.Audio})
+}
+
+// cachedSay synthesizes text in the child's voice, cached (game prompts and feedback repeat a lot).
+func (a *app) cachedSay(r *http.Request, u *user, voice, text string) turnEvent {
+	key := cueKey{voice, text}
+	a.talk.mu.Lock()
+	ev, ok := a.talk.cueCache[key]
+	a.talk.mu.Unlock()
+	if ok {
+		return ev
+	}
+	use := &usage{}
+	ev = a.talk.sayEvent(withUsage(r.Context(), use), voice, text)
+	if err := a.db.addUsage(u.ID, dayKey(time.Now()), 0, use); err != nil {
+		log.Printf("usage: %v", err)
+	}
+	if ev.Audio != "" {
+		a.talk.mu.Lock()
+		if len(a.talk.cueCache) > 2000 {
+			a.talk.cueCache = map[cueKey]turnEvent{}
+		}
+		a.talk.cueCache[key] = ev
+		a.talk.mu.Unlock()
+	}
+	return ev
+}
+
+// gameProgress is for the admin: per skill the unlocked level and how many tasks are secure.
+func (a *app) adminGameProgress(w http.ResponseWriter, r *http.Request, _ *user) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		httpError(w, "bad id", http.StatusBadRequest)
+		return
+	}
+	cards, err := a.db.gameCards(id)
+	if err != nil {
+		httpError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	type row struct {
+		Skill   string `json:"skill"`
+		Label   string `json:"label"`
+		Level   int    `json:"level"`
+		Levels  int    `json:"levels"`
+		Seen    int    `json:"seen"`
+		Secure  int    `json:"secure"` // box >= 3
+		Lapses  int    `json:"lapses"`
+		Answers int    `json:"answers"`
+	}
+	out := []row{}
+	for _, s := range gameSkills {
+		r := row{Skill: s.ID, Label: s.Emoji + " " + s.Label, Level: unlockedLevel(s, cards), Levels: s.Levels}
+		for _, c := range cards {
+			if c.Skill != s.ID {
+				continue
+			}
+			r.Seen++
+			r.Answers += c.Reps
+			r.Lapses += c.Lapses
+			if c.Box >= 3 {
+				r.Secure++
+			}
+		}
+		out = append(out, r)
+	}
+	writeJSON(w, out)
+}

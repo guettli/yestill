@@ -95,6 +95,27 @@ var migrations = []string{
 	 ALTER TABLE transcript ADD COLUMN stt_ms INTEGER NOT NULL DEFAULT 0;
 	 ALTER TABLE transcript ADD COLUMN first_token_ms INTEGER NOT NULL DEFAULT 0;`,
 	`ALTER TABLE transcript ADD COLUMN alert INTEGER NOT NULL DEFAULT 0;`,
+	`CREATE TABLE game_cards (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		key     TEXT NOT NULL,
+		skill   TEXT NOT NULL,
+		level   INTEGER NOT NULL,
+		box     INTEGER NOT NULL,
+		due     TEXT NOT NULL,
+		reps    INTEGER NOT NULL DEFAULT 0,
+		lapses  INTEGER NOT NULL DEFAULT 0,
+		correct INTEGER NOT NULL DEFAULT 0,
+		last_ts TEXT NOT NULL,
+		PRIMARY KEY (user_id, key)
+	 );
+	 CREATE TABLE game_log (
+		id      INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		ts      TEXT NOT NULL,
+		key     TEXT NOT NULL,
+		choice  TEXT NOT NULL,
+		correct INTEGER NOT NULL
+	 );`,
 }
 
 func migrate(db *sql.DB) error {

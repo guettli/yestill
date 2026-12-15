@@ -1,0 +1,155 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEveryTaskIsValid(t *testing.T) {
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	for _, s := range gameSkills {
+		for level := 1; level <= s.Levels; level++ {
+			items := s.items(level)
+			if len(items) == 0 {
+				t.Fatalf("%s level %d has no items", s.ID, level)
+			}
+			for _, it := range items {
+				for range 5 { // distractors are random
+					task, ok := buildTask(cardKey(s.ID, level, it), now)
+					if !ok || task.Prompt == "" || task.said == "" || len(task.Choices) < 2 {
+						t.Fatalf("%s/%d/%s: %+v", s.ID, level, it, task)
+					}
+					found, ids := 0, map[string]bool{}
+					for _, c := range task.Choices {
+						if ids[c.ID] {
+							t.Fatalf("%s/%d/%s: duplicate choice %q", s.ID, level, it, c.ID)
+						}
+						ids[c.ID] = true
+						if c.ID == task.answer {
+							found++
+						}
+					}
+					if found != 1 {
+						t.Fatalf("%s/%d/%s: answer %q not among choices %+v", s.ID, level, it, task.answer, task.Choices)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSomeTasksReadWell(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, appLocation) // a Monday
+	for key, want := range map[string][2]string{
+		"wochentage:1:heute":   {"Welcher Tag ist heute?", "Heute ist Montag."},
+		"wochentage:2:Montag":  {"Heute ist Montag. Welcher Tag ist morgen?", "Nach Montag kommt Dienstag."},
+		"wochentage:3:Sonntag": {"Heute ist Sonntag. Welcher Tag war gestern?", "Vor Sonntag kommt Samstag."},
+		"uhr:1:3":              {"Wie spät ist es?", "Es ist drei Uhr."},
+		"uhr:2:3":              {"Wie spät ist es?", "Es ist halb vier."},
+		"uhr:3:12":             {"Wie spät ist es?", "Es ist Viertel nach zwölf."},
+		"hoeren:1:Apfel":       {"Zeig mir den Apfel.", "Das ist der Apfel."},
+		"hoeren:1:Katze":       {"Zeig mir die Katze.", "Das ist die Katze."},
+		"wo:1:unter:Katze":     {"Zeig mir: Die Katze ist unter dem Stuhl.", "Die Katze ist unter dem Stuhl."},
+		"wo:2:in:Ball":         {"Zeig mir: Der Ball ist in der Kiste.", "Der Ball ist in der Kiste."},
+		"wo:3:hinter:Hund":     {"Zeig mir: Der Hund ist hinter dem Baum.", "Der Hund ist hinter dem Baum."},
+	} {
+		task, ok := buildTask(key, now)
+		if !ok || task.Prompt != want[0] || task.said != want[1] {
+			t.Errorf("%s: %q / %q", key, task.Prompt, task.said)
+		}
+	}
+}
+
+func TestLeitnerBoxes(t *testing.T) {
+	if nextBox(0, true) != 1 || nextBox(1, true) != 2 || nextBox(5, false) != 1 || nextBox(len(boxIntervals)-1, true) != len(boxIntervals)-1 {
+		t.Fatal("box arithmetic")
+	}
+}
+
+func TestAfterAMissComesSomethingKnown(t *testing.T) {
+	now := time.Now()
+	cards := []gameCard{
+		{Key: "hoeren:1:Apfel", Skill: "hoeren", Level: 1, Box: 4, Due: now.Add(48 * time.Hour)},
+		{Key: "uhr:1:3", Skill: "uhr", Level: 1, Box: 1, Due: now.Add(-time.Minute)},
+	}
+	for range 20 {
+		sess := &gameSession{lastMiss: true}
+		if got := chooseNext(sess, cards, now, ""); got != "hoeren:1:Apfel" {
+			t.Fatalf("after a miss: %s", got)
+		}
+	}
+	// Otherwise the due card comes first.
+	if got := chooseNext(&gameSession{}, cards, now, ""); got != "uhr:1:3" {
+		t.Fatalf("due first: %s", got)
+	}
+}
+
+func TestLevelsUnlock(t *testing.T) {
+	s := skillByID("uhr")
+	var cards []gameCard
+	if unlockedLevel(s, cards) != 1 {
+		t.Fatal("start at level 1")
+	}
+	for _, h := range []string{"1", "2", "3"} {
+		cards = append(cards, gameCard{Key: "uhr:1:" + h, Skill: "uhr", Level: 1, Box: 3})
+	}
+	if unlockedLevel(s, cards) != 2 {
+		t.Fatal("three secure cards open level 2")
+	}
+}
+
+func TestGameRoundOverHTTP(t *testing.T) {
+	a := testApp(t)
+	_, adminCookie := newUser(t, a, "papa")
+	kid, c := newUser(t, a, "kid")
+	_ = a.db.updateUser(kid.ID, userUpdate{Approved: ptr(true)})
+	h := a.routes()
+	next := func(q string) map[string]any {
+		rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next"+q, nil), c)
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("next: %s", rec.Body)
+		}
+		return out
+	}
+	answer := func(key, choice string) map[string]any {
+		body, _ := json.Marshal(map[string]string{"key": key, "choice": choice})
+		rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(string(body))), c)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	first := next("?new=1")
+	task := first["task"].(map[string]any)
+	if first["audio"] == "" || task["prompt"] == "" {
+		t.Fatalf("task: %+v", first)
+	}
+	// A wrong answer gets "Fast!" and the right answer, never "falsch".
+	res := answer(task["key"].(string), "nonsense")
+	if res["correct"] != false || !strings.HasPrefix(res["text"].(string), "Fast! Schau mal:") || strings.Contains(res["text"].(string), "falsch") {
+		t.Fatalf("miss: %+v", res)
+	}
+	// The same task cannot be answered twice.
+	if rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(`{"key":"x","choice":"y"}`)), c); rec.Code != http.StatusConflict {
+		t.Fatalf("stale answer: %d", rec.Code)
+	}
+	for i := 1; i < gameSessionLength; i++ {
+		n := next("")
+		tk := n["task"].(map[string]any)
+		r := answer(tk["key"].(string), a.games.session(kid.ID).current.answer)
+		if r["correct"] != true {
+			t.Fatalf("right answer not accepted: %+v", r)
+		}
+	}
+	if done := next(""); done["done"] != true {
+		t.Fatalf("round should end after %d tasks: %+v", gameSessionLength, done)
+	}
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/users/2/games", nil), adminCookie)
+	if !strings.Contains(rec.Body.String(), `"answers"`) {
+		t.Fatalf("progress: %s", rec.Body)
+	}
+}

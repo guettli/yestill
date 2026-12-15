@@ -6,7 +6,7 @@ const port = 18081;
 
 module.exports = defineConfig({
   testDir: ".",
-  timeout: 60_000,
+  timeout: 120_000,
   retries: process.env.CI ? 1 : 0,
   use: {
     baseURL: `http://localhost:${port}`,
