@@ -483,3 +483,28 @@ func TestSpeakOnlyIsLimitedInMixedRounds(t *testing.T) {
 		}
 	}
 }
+
+func TestOddOneOut(t *testing.T) {
+	for _, c := range categories {
+		for _, o := range c.Others {
+			task, ok := buildTask(cardKey("zusammen", 2, c.ID+":"+o.Word), time.Now())
+			if !ok || task.Prompt != "Was passt nicht dazu?" || task.answer != o.Word || len(task.Choices) != 4 {
+				t.Fatalf("%s/%s: %+v", c.ID, o.Word, task)
+			}
+			for _, ch := range task.Choices[1:] {
+				for _, x := range c.Others {
+					if ch.ID == x.Word {
+						t.Fatalf("%s: two odd ones: %v", c.ID, task.Choices)
+					}
+				}
+			}
+			if kept := fewerChoices(task.Choices, task.answer, max(2, task.minChoices)); len(kept) != 3 || kept[0].ID != o.Word {
+				t.Fatalf("new odd-one-out keeps three pictures: %v", kept)
+			}
+		}
+	}
+	task, _ := buildTask("zusammen:2:essen:Schuh", time.Now())
+	if task.said != "Der Schuh passt nicht. Die anderen kann man essen." {
+		t.Errorf("said: %q", task.said)
+	}
+}

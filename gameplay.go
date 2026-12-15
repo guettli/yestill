@@ -322,7 +322,7 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 	}
 	if box <= 1 {
-		t.Choices = twoChoices(t.Choices, t.answer) // new or missed tasks: easier with two pictures
+		t.Choices = fewerChoices(t.Choices, t.answer, max(2, t.minChoices)) // new or missed tasks: easier with fewer pictures
 	}
 	t.Choices = shuffled(t.Choices)
 	sess.current = &t
@@ -347,19 +347,21 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	writeJSON(w, out)
 }
 
-// twoChoices keeps the right answer and one other choice, in the original order.
-func twoChoices(cs []gameChoice, answer string) []gameChoice {
-	if len(cs) <= 2 {
+// fewerChoices keeps the right answer and n-1 other choices, in the original order.
+func fewerChoices(cs []gameChoice, answer string, n int) []gameChoice {
+	if len(cs) <= n {
 		return cs
 	}
 	var out []gameChoice
-	other := false
+	others := 0
 	for _, c := range cs {
 		if c.ID == answer {
 			out = append(out, c)
-		} else if !other {
+			continue
+		}
+		if others < n-1 {
 			out = append(out, c)
-			other = true
+			others++
 		}
 	}
 	return out

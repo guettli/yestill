@@ -55,7 +55,9 @@ type gameTask struct {
 	Choices  []gameChoice `json:"choices"`
 	answer   string       // id of the right choice
 	said     string       // the right answer as a sentence, for feedback
-	help     string       // spoken help for speak-only tasks ("Ist das ein Hund oder eine Katze?")
+	// minChoices is how many pictures a new task keeps (default 2; "what does not fit" needs 3).
+	minChoices int
+	help       string // spoken help for speak-only tasks ("Ist das ein Hund oder eine Katze?")
 }
 
 type gameSkill struct {
