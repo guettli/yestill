@@ -127,13 +127,9 @@ func (a *app) adminUsage(w http.ResponseWriter, r *http.Request, _ *user) {
 		httpError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]any{"model": a.cfg.ClaudeModel, "prices": modelPrices[a.cfg.ClaudeModel], "days": days})
+	writeJSON(w, map[string]any{"model": a.cfg.ChatModel, "prices": modelPrices[a.cfg.ChatModel], "days": days})
 }
 
 // modelPrices are list prices in USD per million tokens, for the rough estimate in admin.
-// Unknown models get no estimate.
-var modelPrices = map[string]map[string]float64{
-	"claude-opus-5-5":   {"input": 4, "cacheRead": 0.2, "cacheWrite": 5, "output": 20},
-	"claude-sonnet-5-5": {"input": 2, "cacheRead": 0.2, "cacheWrite": 2.5, "output": 10},
-	"claude-haiku-5-5":  {"input": 0.1, "cacheRead": 0.01, "cacheWrite": 0.125, "output": 0.5},
-}
+// Unknown models get no estimate (only token counts); check OpenAI's price list before adding.
+var modelPrices = map[string]map[string]float64{}
