@@ -49,6 +49,7 @@ function card(u) {
       <button data-act="memories">Notizen &amp; Erinnerungen</button>
       <a href="/report.html?user=${u.id}"><button>Bericht</button></a>
       <button data-act="usage">Verbrauch &amp; Tempo</button>
+      <button data-act="games">Spiele</button>
     </div>
     <label class="muted">Heute erlebt (gilt heute und morgen als „gestern“; hilft der KI zu verstehen, was das Kind meint)</label>
     <textarea rows="2" name="todayNote" maxlength="500" placeholder="Zoo mit Oma. Elefant war riesig. Pommes gegessen.">${esc(u.todayNote || "")}</textarea>
@@ -78,6 +79,7 @@ function card(u) {
       Erinnerungen an frühere Gespräche verwenden</label></p>
     <div class="row" style="margin-top:8px"><button class="primary" data-act="save">Speichern</button><span class="muted saved"></span></div>
     <div class="usage"></div>
+    <div class="games"></div>
     <div class="memories"></div>
     <div class="transcript"></div>`;
   const q = (s) => d.querySelector(s);
@@ -111,6 +113,7 @@ function card(u) {
     try { await api(`/api/admin/users/${u.id}/day-note`, { text: "", yesterday: true }); load(); } catch (e) { $("err").textContent = e.message; }
   };
   q('[data-act=usage]').onclick = () => showUsage(u, q(".usage"));
+  q('[data-act=games]').onclick = () => showGames(u, q(".games"));
   q('[data-act=memories]').onclick = () => showMemories(u, q(".memories"));
   q('[data-act=transcript]').onclick = async () => {
     let lines;
@@ -151,6 +154,24 @@ async function showUsage(u, box) {
   }
   box.appendChild(t);
   box.appendChild(h("p", "Grobe Schätzung mit den Listenpreisen von " + data.model + ", ohne Spracherkennung und Stimme (OpenAI). Preise können sich ändern.", "muted"));
+}
+
+// Game progress: per area the open level, tasks seen and tasks solved securely.
+async function showGames(u, box) {
+  let rows;
+  try { rows = await api(`/api/admin/users/${u.id}/games`); } catch (e) { $("err").textContent = e.message; return; }
+  box.innerHTML = "";
+  const h = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+  box.appendChild(h("h3", "Spiele"));
+  const t = document.createElement("table");
+  t.innerHTML = "<tr><th>Bereich</th><th>Stufe</th><th>Gesehen</th><th>Sicher gelöst</th><th>Antworten</th></tr>";
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    for (const v of [r.label, `${r.level} von ${r.levels}`, r.seen, r.secure, r.answers]) tr.appendChild(h("td", String(v)));
+    t.appendChild(tr);
+  }
+  box.appendChild(t);
+  box.appendChild(h("p", "„Sicher gelöst“: mehrmals hintereinander richtig, kommt erst nach Tagen oder Wochen wieder.", "muted"));
 }
 
 async function showMemories(u, box) {
