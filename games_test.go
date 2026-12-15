@@ -201,17 +201,18 @@ func TestRoundEndsAfterThreeMissesInARow(t *testing.T) {
 func TestMoreGamesReadWell(t *testing.T) {
 	now := time.Now()
 	for key, want := range map[string][2]string{
-		"zaehlen:1:3:Apfel": {"Wie viele Äpfel sind das?", "Das sind drei Äpfel."},
-		"zaehlen:1:1:Ente":  {"Wie viele Enten sind das?", "Das ist eine Ente."},
-		"gegenteil:1:klein": {"Was ist das Gegenteil von groß?", "Das Gegenteil von groß ist klein."},
-		"geschichte:1:ball": {"Tim hat einen roten Ball. Er spielt im Garten. Welche Farbe hat der Ball?", "Der Ball ist rot."},
+		"zaehlen:1:3:Apfel":  {"Wie viele Äpfel sind das?", "Das sind drei Äpfel."},
+		"zaehlen:1:1:Ente":   {"Wie viele Enten sind das?", "Das ist eine Ente."},
+		"gegenteil:1:klein":  {"Der Elefant ist groß. Die Maus ist …", "Die Maus ist klein."},
+		"gegenteil:1:hell":   {"In der Nacht ist es dunkel. Am Tag ist es …", "Am Tag ist es hell."},
+		"geschichte:1:katze": {"Die Katze ist müde. Sie liegt auf dem Sofa. Was macht die Katze?", "Die Katze schläft."},
 	} {
 		task, ok := buildTask(key, now)
 		if !ok || task.Prompt != want[0] || task.said != want[1] {
 			t.Errorf("%s: %q / %q", key, task.Prompt, task.said)
 		}
 	}
-	if task, _ := buildTask("zaehlen:1:2:Stern", now); task.Big != "⭐⭐" {
-		t.Errorf("counting picture: %q", task.Big)
+	if task, _ := buildTask("zaehlen:1:2:Ente", now); task.Count == nil || task.Count.N != 2 || task.Choices[1].Emoji != "●●●●" {
+		t.Errorf("counting: %+v / far distractor first: %+v", task.Count, task.Choices)
 	}
 }

@@ -27,6 +27,11 @@ type gameScene struct {
 	Rel    string `json:"rel"`    // auf, unter, neben, in, vor, hinter
 }
 
+type gameCount struct {
+	Emoji string `json:"emoji"`
+	N     int    `json:"n"`
+}
+
 type gameClock struct {
 	Hour   int `json:"hour"`
 	Minute int `json:"minute"`
@@ -34,15 +39,18 @@ type gameClock struct {
 
 // gameTask is one task as the page shows it.
 type gameTask struct {
-	Key     string       `json:"key"`
-	Skill   string       `json:"skill"`
-	Level   int          `json:"level"`
-	Prompt  string       `json:"prompt"`          // spoken and shown
-	Big     string       `json:"big,omitempty"`   // big text or emoji above the choices
-	Clock   *gameClock   `json:"clock,omitempty"` // clock to read
-	Choices []gameChoice `json:"choices"`
-	answer  string       // id of the right choice
-	said    string       // the right answer as a sentence, for feedback
+	Key    string     `json:"key"`
+	Skill  string     `json:"skill"`
+	Level  int        `json:"level"`
+	Prompt string     `json:"prompt"`          // spoken and shown
+	Big    string     `json:"big,omitempty"`   // big text or emoji above the choices
+	Clock  *gameClock `json:"clock,omitempty"` // clock to read
+	Count  *gameCount `json:"count,omitempty"` // things to count, shown in a dice-like pattern
+	// Question is the part of a long prompt that 🔁 repeats (stories).
+	Question string       `json:"question,omitempty"`
+	Choices  []gameChoice `json:"choices"`
+	answer   string       // id of the right choice
+	said     string       // the right answer as a sentence, for feedback
 }
 
 type gameSkill struct {

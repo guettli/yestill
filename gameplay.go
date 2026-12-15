@@ -286,6 +286,7 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	if box <= 1 {
 		t.Choices = twoChoices(t.Choices, t.answer) // new or missed tasks: easier with two pictures
 	}
+	t.Choices = shuffled(t.Choices)
 	sess.current = &t
 	sess.recent = append(sess.recent, key)
 	if len(sess.recent) > 4 {
@@ -295,7 +296,11 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	a.games.mu.Unlock()
 	loc := localeFor(u.Lang)
 	prompt := a.gameSay(r, u, loc.voice(u.Tempo), t.Prompt)
-	writeJSON(w, map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": gameSessionLength})
+	out := map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": gameSessionLength}
+	if t.Question != "" {
+		out["questionAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), t.Question).Audio
+	}
+	writeJSON(w, out)
 }
 
 // twoChoices keeps the right answer and one other choice, in the original order.

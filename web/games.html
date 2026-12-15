@@ -24,6 +24,11 @@
   .gchoice.right { border-color: var(--accent); box-shadow: 0 0 0 6px rgba(47,158,68,.25); }
   .gchoice.dim { opacity: .45; }
   .gchoices.locked .gchoice { pointer-events: none; }
+  .count-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .count-item { font-size: min(14vw, 64px); background: none; border: 3px solid transparent; border-radius: 16px; padding: 2px 8px; }
+  .count-item.counted { border-color: var(--accent); }
+  .gchoice .e { word-break: break-all; }
+  .gchoice .e.dots { font-size: 26px; letter-spacing: 2px; max-width: 110px; line-height: 1.2; }
   .scene { position: relative; width: 140px; height: 140px; overflow: hidden; }
   .scene span { position: absolute; line-height: 1; }
   .skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: 100%; max-width: 520px; }
@@ -65,7 +70,7 @@
 <script src="/common.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-let ctx, current = null, promptAudio = null, skill = "", rightCount = 0;
+let ctx, current = null, promptAudio = null, questionAudio = null, skill = "", rightCount = 0;
 
 function audioCtx() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -139,6 +144,30 @@ function sceneEl(s) {
   return d;
 }
 
+// Things to count in a dice-like pattern (rows of three); tapping one counts aloud.
+const numberAudio = {};
+function countGrid(c) {
+  const g = document.createElement("div");
+  g.className = "count-grid";
+  let counted = 0;
+  for (let i = 0; i < c.n; i++) {
+    const b = document.createElement("button");
+    b.className = "count-item";
+    b.textContent = c.emoji;
+    b.onclick = async () => {
+      if (b.classList.contains("counted")) return;
+      b.classList.add("counted");
+      const word = ["eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun"][counted++];
+      try {
+        if (!numberAudio[word]) numberAudio[word] = (await api("/api/say", { text: word })).audio;
+        await play(numberAudio[word]);
+      } catch {}
+    };
+    g.appendChild(b);
+  }
+  return g;
+}
+
 // ---- flow
 function dots(count, of) {
   const d = $("dots");
@@ -152,11 +181,13 @@ async function next(fresh) {
   if (data.done) { finish(); return; }
   current = data.task;
   promptAudio = data.audio;
+  questionAudio = data.questionAudio || null;
   dots(data.count, data.of);
   $("pick").hidden = true; $("end").hidden = true; $("play").hidden = false;
   const v = $("visual");
   v.innerHTML = "";
   if (current.clock) v.appendChild(clockSVG(current.clock.hour, current.clock.minute));
+  else if (current.count) v.appendChild(countGrid(current.count));
   else if (current.big) { const b = document.createElement("div"); b.className = "big"; b.textContent = current.big; v.appendChild(b); }
   $("prompt").textContent = current.prompt;
   const box = $("choices");
@@ -167,7 +198,12 @@ async function next(fresh) {
     b.className = "gchoice";
     b.dataset.id = c.id;
     if (c.scene) b.appendChild(sceneEl(c.scene));
-    if (c.emoji) { const e = document.createElement("span"); e.className = "e"; e.textContent = c.emoji; b.appendChild(e); }
+    if (c.emoji) {
+      const e = document.createElement("span");
+      e.className = /^●+$/.test(c.emoji) ? "e dots" : "e"; // a number as a quantity
+      e.textContent = c.emoji;
+      b.appendChild(e);
+    }
     if (!c.scene) { const l = document.createElement("span"); l.className = "l"; l.textContent = c.label; b.appendChild(l); }
     b.onclick = () => choose(c.id, b);
     box.appendChild(b);
@@ -229,7 +265,8 @@ function finish() {
   dots(0, 0);
 }
 
-$("again").onclick = () => { audioCtx(); if (current && !$("play").hidden) play(promptAudio); };
+// 🔁 repeats the question (for stories only the question, the pictures show the story).
+$("again").onclick = () => { audioCtx(); if (current && !$("play").hidden) play(questionAudio || promptAudio); };
 $("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
 
 (async () => {
