@@ -116,6 +116,16 @@ var migrations = []string{
 		choice  TEXT NOT NULL,
 		correct INTEGER NOT NULL
 	 );`,
+	`CREATE TABLE feedback (
+		id      INTEGER PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		ts      TEXT NOT NULL,
+		page    TEXT NOT NULL,
+		text    TEXT NOT NULL,
+		context TEXT NOT NULL,
+		done    INTEGER NOT NULL DEFAULT 0
+	 );
+	 ALTER TABLE users ADD COLUMN show_feedback INTEGER NOT NULL DEFAULT 1;`,
 }
 
 func migrate(db *sql.DB) error {
@@ -157,6 +167,7 @@ type user struct {
 	Lang           string `json:"lang"`
 	UseMemories    bool   `json:"useMemories"`    // memories of earlier conversations go into the prompt
 	SessionMinutes int    `json:"sessionMinutes"` // after this, the goodbye button is highlighted (0 = never)
+	ShowFeedback   bool   `json:"showFeedback"`   // feedback button on the child's pages
 	// Per-child settings, edited by an admin.
 	TargetWords  string    `json:"targetWords"`  // one word or short phrase per line
 	Tempo        string    `json:"tempo"`        // speaking tempo of the voice, see tempos
@@ -239,12 +250,12 @@ func (s *store) updateCredential(userID int64, cred *webauthn.Credential) error 
 	return err
 }
 
-const userCols = `id, handle, name, approved, is_admin, profile, lang, use_memories, session_minutes, target_words, tempo, pause_seconds, wait_seconds, created_at`
+const userCols = `id, handle, name, approved, is_admin, profile, lang, use_memories, session_minutes, show_feedback, target_words, tempo, pause_seconds, wait_seconds, created_at`
 
 func scanUser(row interface{ Scan(...any) error }) (*user, error) {
 	u := &user{}
 	var created string
-	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &u.Lang, &u.UseMemories, &u.SessionMinutes, &u.TargetWords, &u.Tempo, &u.PauseSeconds, &u.WaitSeconds, &created); err != nil {
+	if err := row.Scan(&u.ID, &u.Handle, &u.Name, &u.Approved, &u.IsAdmin, &u.Profile, &u.Lang, &u.UseMemories, &u.SessionMinutes, &u.ShowFeedback, &u.TargetWords, &u.Tempo, &u.PauseSeconds, &u.WaitSeconds, &created); err != nil {
 		return nil, err
 	}
 	u.CreatedAt, _ = time.Parse(time.RFC3339, created)
@@ -312,6 +323,7 @@ type userUpdate struct {
 	WaitSeconds    *float64 `json:"waitSeconds"`
 	UseMemories    *bool    `json:"useMemories"`
 	SessionMinutes *int     `json:"sessionMinutes"`
+	ShowFeedback   *bool    `json:"showFeedback"`
 }
 
 // updateUser applies upd. Returns sql.ErrNoRows for unknown ids.
@@ -325,8 +337,9 @@ func (s *store) updateUser(id int64, upd userUpdate) error {
 		pause_seconds = COALESCE(?, pause_seconds),
 		wait_seconds  = COALESCE(?, wait_seconds),
 		use_memories  = COALESCE(?, use_memories),
-		session_minutes = COALESCE(?, session_minutes)
-		WHERE id = ?`, upd.Approved, upd.IsAdmin, upd.Profile, upd.TargetWords, upd.Tempo, upd.PauseSeconds, upd.WaitSeconds, upd.UseMemories, upd.SessionMinutes, id)
+		session_minutes = COALESCE(?, session_minutes),
+		show_feedback = COALESCE(?, show_feedback)
+		WHERE id = ?`, upd.Approved, upd.IsAdmin, upd.Profile, upd.TargetWords, upd.Tempo, upd.PauseSeconds, upd.WaitSeconds, upd.UseMemories, upd.SessionMinutes, upd.ShowFeedback, id)
 	if err != nil {
 		return err
 	}

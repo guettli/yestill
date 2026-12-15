@@ -58,6 +58,7 @@
   </div>
 </main>
 <script src="/common.js"></script>
+<script src="/feedback.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const mic = $("mic"), statusEl = $("status"), logEl = $("log");
@@ -651,6 +652,22 @@ mic.onclick = () => {
   }
 };
 $("replay").onclick = replayLast;
+
+// The feedback dialog pauses listening and speaking (so a parent's dictation never becomes a turn).
+window.feedbackOpened = () => {
+  if (state === "listening" || state === "starting") { heardSpeech = false; stopListening(); }
+  if (state === "speaking") interruptPlayback();
+};
+
+// What the feedback button sends along: what was on screen.
+window.feedbackContext = () => ({
+  state,
+  status: statusEl.textContent,
+  picture: $("picture").hidden ? null : $("pictureWord").textContent,
+  choices: offeredChoices ? offeredChoices.map((c) => c.word) : null,
+  last: [...logEl.querySelectorAll(".bubble")].slice(-8).map((b) => (b.classList.contains("assistant") ? "KI: " : "Kind: ") + b.textContent),
+  settings,
+});
 $("bye").onclick = () => {
   if (state !== "idle") return;
   audioCtx();

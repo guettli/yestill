@@ -83,6 +83,8 @@ type app struct {
 	backoff    *summaryBackoff
 	sayLimit   *rateLimiter
 	games      *gamer
+	// feedbackLimit keeps one account from flooding the feedback (and paid dictation).
+	feedbackLimit *rateLimiter
 }
 
 // appLocation is the time zone of the families using the app (TZ, default Europe/Berlin).
@@ -121,14 +123,15 @@ func main() {
 	}
 
 	a := &app{
-		cfg:        cfg,
-		db:         db,
-		wa:         wa,
-		ceremonies: newCeremonyStore(),
-		talk:       talk,
-		backoff:    newSummaryBackoff(),
-		sayLimit:   newRateLimiter(30, time.Minute),
-		games:      newGamer(),
+		cfg:           cfg,
+		db:            db,
+		wa:            wa,
+		ceremonies:    newCeremonyStore(),
+		talk:          talk,
+		backoff:       newSummaryBackoff(),
+		sayLimit:      newRateLimiter(30, time.Minute),
+		games:         newGamer(),
+		feedbackLimit: newRateLimiter(20, time.Hour),
 	}
 
 	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)
@@ -197,6 +200,9 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/game/spoken", a.requireApproved(a.gameSpoken))
 	mux.HandleFunc("GET /api/admin/users/{id}/games", a.requireAdmin(a.adminGameProgress))
 	mux.HandleFunc("POST /api/admin/selftest", a.requireAdmin(a.adminSelftest))
+	mux.HandleFunc("POST /api/feedback", a.requireLogin(a.postFeedback))
+	mux.HandleFunc("GET /api/admin/feedback", a.requireAdmin(a.adminFeedback))
+	mux.HandleFunc("POST /api/admin/feedback/{id}/done", a.requireAdmin(a.adminFeedbackDone))
 	mux.HandleFunc("GET /api/admin/voice-preview", a.requireAdmin(a.adminVoicePreview))
 	mux.HandleFunc("POST /api/admin/stt-test", a.requireAdmin(a.adminSTTTest))
 

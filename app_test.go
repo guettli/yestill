@@ -36,7 +36,7 @@ func testApp(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &app{cfg: cfg, db: db, wa: wa, ceremonies: newCeremonyStore(), talk: talk, backoff: newSummaryBackoff(), sayLimit: newRateLimiter(30, time.Minute), games: newGamer()}
+	return &app{cfg: cfg, db: db, wa: wa, ceremonies: newCeremonyStore(), talk: talk, backoff: newSummaryBackoff(), sayLimit: newRateLimiter(30, time.Minute), games: newGamer(), feedbackLimit: newRateLimiter(20, time.Hour)}
 }
 
 // newUser creates a user directly in the store and returns a session cookie for it.
@@ -1244,5 +1244,64 @@ func TestSetupEndpoints(t *testing.T) {
 	_, kid := newUser(t, a, "kid")
 	if rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/admin/selftest", nil), kid); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-admin: %d", rec.Code)
+	}
+}
+
+func TestFeedback(t *testing.T) {
+	a := testApp(t)
+	_, adminCookie := newUser(t, a, "papa")
+	_, kidCookie := newUser(t, a, "kid") // not even approved: feedback still works
+	h := a.routes()
+	send := func(c *http.Cookie, fields map[string]string, audio bool) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		for k, v := range fields {
+			_ = mw.WriteField(k, v)
+		}
+		if audio {
+			fw, _ := mw.CreateFormFile("audio", "feedback.webm")
+			_, _ = fw.Write([]byte("x"))
+		}
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/feedback", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		return do(t, h, req, c)
+	}
+	if rec := send(kidCookie, map[string]string{"text": "Das Bild war zu klein.", "page": "/talk.html", "context": `{"state":"idle"}`}, false); rec.Code != http.StatusOK {
+		t.Fatalf("feedback: %d %s", rec.Code, rec.Body)
+	}
+	if rec := send(adminCookie, map[string]string{"page": "/games.html"}, true); !strings.Contains(rec.Body.String(), "🎤") {
+		t.Fatalf("dictated feedback: %s", rec.Body)
+	}
+	if rec := send(adminCookie, map[string]string{"page": "/x"}, false); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty feedback: %d", rec.Code)
+	}
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback", nil), adminCookie)
+	if !strings.Contains(rec.Body.String(), "Das Bild war zu klein.") || !strings.Contains(rec.Body.String(), `\"state\":\"idle\"`) {
+		t.Fatalf("list: %s", rec.Body)
+	}
+	if rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/admin/feedback/1/done", nil), adminCookie); rec.Code != http.StatusOK {
+		t.Fatalf("done: %d", rec.Code)
+	}
+	md := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback?format=md", nil), adminCookie).Body.String()
+	if strings.Contains(md, "zu klein") || !strings.Contains(md, "/games.html") {
+		t.Fatalf("markdown export shows open feedback only: %s", md)
+	}
+	if rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback", nil), kidCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("children cannot read feedback: %d", rec.Code)
+	}
+	// Unapproved accounts cannot use the paid dictation.
+	if rec := send(kidCookie, map[string]string{"page": "/x"}, true); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unapproved dictation: %d %s", rec.Code, rec.Body)
+	}
+	// Export: fences cannot be broken, redaction drops what the child said.
+	send(adminCookie, map[string]string{"text": "x", "page": "/talk.html\n# evil", "context": "{\"screen\":{\"last\":[\"Kind: geheim ```\"]}}"}, false)
+	md = do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback?format=md", nil), adminCookie).Body.String()
+	if !strings.Contains(md, "````json") || strings.Contains(md, "\n# evil") {
+		t.Fatalf("export not safe: %s", md)
+	}
+	md = do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback?format=md&redact=1", nil), adminCookie).Body.String()
+	if strings.Contains(md, "geheim") || strings.Contains(md, "papa") {
+		t.Fatalf("redacted export: %s", md)
 	}
 }

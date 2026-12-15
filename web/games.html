@@ -73,6 +73,7 @@
   <p id="err" class="error"></p>
 </main>
 <script src="/common.js"></script>
+<script src="/feedback.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 let ctx, current = null, promptAudio = null, questionAudio = null, skill = "", rightCount = 0;
@@ -235,7 +236,7 @@ async function choose(id, btn) {
 }
 
 // ---- answering by speaking: optional, the pictures always stay tappable
-let listening = false, micDenied = false;
+let listening = false, micDenied = false, abortListening = false;
 async function sayAnswer() {
   const box = $("choices");
   if (listening || micDenied || box.classList.contains("locked")) return;
@@ -269,7 +270,7 @@ async function sayAnswer() {
           let sum = 0; for (const v of data) sum += (v - 128) * (v - 128);
           const t = performance.now();
           if (Math.sqrt(sum / data.length) > 6) { said = true; quiet = t; }
-          if ((said && t - quiet > 1800) || t - start > 8000 || (!said && t - start > 6000) || document.hidden) {
+          if ((said && t - quiet > 1800) || t - start > 8000 || (!said && t - start > 6000) || document.hidden || abortListening) {
             clearInterval(iv); resolve();
           }
         }, 50);
@@ -279,7 +280,8 @@ async function sayAnswer() {
       await sleep(4500);
       said = true;
     }
-    if (document.hidden) said = false; // left the page: discard
+    if (document.hidden || abortListening) said = false; // left the page or opened feedback: discard
+    abortListening = false;
     recorder.stop();
     await stopped;
   } catch (e) {
@@ -361,6 +363,20 @@ function finish() {
 
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
 $("say").onclick = sayAnswer;
+
+// The feedback dialog stops a running spoken answer (discarded) and the voice.
+window.feedbackOpened = () => {
+  if (listening) abortListening = true;
+  if (currentSource) { try { currentSource.stop(); } catch {} }
+};
+
+// What the feedback button sends along: the current task.
+window.feedbackContext = () => ({
+  skill,
+  task: current ? { key: current.key, prompt: current.prompt, choices: current.choices.map((c) => c.label) } : null,
+  screen: !$("play").hidden ? "Aufgabe" : !$("end").hidden ? "Ende der Runde" : "Auswahl",
+  heard: $("heard").textContent,
+});
 $("again").onclick = () => { audioCtx(); if (current && !$("play").hidden) play(questionAudio || promptAudio); };
 $("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
 

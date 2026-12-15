@@ -219,6 +219,16 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#stars")).toContainText("⭐");
   await kid.goto("/talk.html");
 
+  // Feedback from any page, with what was on screen.
+  await kid.locator("#feedbackBtn").click();
+  await kid.locator(".fb-dlg textarea").fill("Die Antwort war zu lang.");
+  await kid.locator(".fb-send").click();
+  await expect(kid.locator(".fb-dlg")).toContainText("Danke!");
+  await admin.goto("/admin.html");
+  await expect(admin.locator("#feedback")).toContainText("Die Antwort war zu lang.");
+  await expect(admin.locator("#feedback")).toContainText("/talk.html");
+  if (process.env.SCREENSHOTS) await kid.screenshot({ path: `${process.env.SCREENSHOTS}/feedback-talk.png` });
+
   // Passkey login works after logout.
   // Logout sits in the parent menu, which opens only on a long press.
   await kid.locator("#gear").click({ delay: 1200 });
