@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math/rand/v2"
 	"strings"
 	"time"
 )
@@ -230,7 +231,7 @@ var namingNouns = append(append([]noun{}, listenNouns...),
 
 func init() {
 	gameSkills = append(gameSkills, &gameSkill{
-		ID: "benennen", Emoji: "🗣️", Label: "Was ist das?", Levels: 2,
+		ID: "benennen", Emoji: "🗣️", Label: "Was ist das?", Levels: 2, SpeakOnly: true,
 		items: func(level int) []string {
 			var out []string
 			if level == 1 {
@@ -254,12 +255,14 @@ func init() {
 						n = x
 					}
 				}
-				cs := []gameChoice{{ID: n.Word, Label: n.Word}}
-				for _, o := range pickOthers(pool, n.Word, 1) {
-					cs = append(cs, gameChoice{ID: o, Label: o})
+				other := nounIn(namingNouns, pickOthers(pool, n.Word, 1)[0])
+				cs := []gameChoice{{ID: n.Word, Label: n.Word, Alt: namingAlts[n.Word]}, {ID: other.Word, Label: other.Word, Alt: namingAlts[other.Word]}}
+				help := "Ist das " + n.indefinite() + " oder " + other.indefinite() + "?"
+				if rand.IntN(2) == 0 {
+					help = "Ist das " + other.indefinite() + " oder " + n.indefinite() + "?"
 				}
 				return gameTask{Prompt: "Was ist das?", Big: n.Emoji, SpeakOnly: true, Choices: cs, answer: n.Word,
-					said: "Das ist " + n.indefinite() + "."}
+					said: "Das ist " + n.indefinite() + ".", help: help}
 			}
 			an := animalSounds[0]
 			var pool []string
@@ -269,13 +272,29 @@ func init() {
 					an = x
 				}
 			}
-			cs := []gameChoice{{ID: an.Sound, Label: an.Sound}}
-			for _, o := range pickOthers(pool, an.Sound, 1) {
-				cs = append(cs, gameChoice{ID: o, Label: o})
-			}
+			other := pickOthers(pool, an.Sound, 1)[0]
+			cs := []gameChoice{{ID: an.Sound, Label: an.Sound, Alt: soundAlts[an.Sound]}, {ID: other, Label: other, Alt: soundAlts[other]}}
 			subject := strings.ToUpper(an.Article[:1]) + an.Article[1:] + " " + an.Animal
 			return gameTask{Prompt: "Was sagt " + an.Article + " " + an.Animal + "?", Big: an.Emoji, SpeakOnly: true,
-				Choices: cs, answer: an.Sound, said: subject + " sagt " + an.Sound + "."}
+				Choices: cs, answer: an.Sound, said: subject + " sagt " + an.Sound + ".", help: an.Sound + " oder " + other + "?"}
 		},
 	})
+}
+
+// Other words a child may say for a picture.
+var namingAlts = map[string][]string{
+	"Hund": {"Wauwau"}, "Jacke": {"Mantel"}, "Pferd": {"Pony"}, "Kuchen": {"Torte"},
+	"Zug": {"Eisenbahn", "Lok"}, "Fahrrad": {"Rad"}, "Blume": {"Blüte"}, "Ente": {"Vogel"},
+	"Katze": {"Miezi", "Mieze"}, "Auto": {"Brumm"}, "Ball": {"Fußball"},
+}
+
+var soundAlts = map[string][]string{"Roar": {"Roaar", "Brüll", "Grr"}, "Kikeriki": {"Kickeriki"}, "Miau": {"Mau"}}
+
+func nounIn(ns []noun, word string) noun {
+	for _, n := range ns {
+		if n.Word == word {
+			return n
+		}
+	}
+	return ns[0]
 }

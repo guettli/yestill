@@ -79,7 +79,8 @@
 <script src="/feedback.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-let ctx, current = null, promptAudio = null, questionAudio = null, skill = "", rightCount = 0;
+let ctx, current = null, promptAudio = null, questionAudio = null, helpAudio = null, skill = "", rightCount = 0;
+const hasMic = () => !!(window.MediaRecorder && navigator.mediaDevices) && !micDenied;
 
 function audioCtx() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -186,11 +187,12 @@ function dots(count, of) {
 
 async function next(fresh) {
   let data;
-  try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}skill=${encodeURIComponent(skill)}`); } catch (e) { $("err").textContent = e.message; return; }
+  try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}${hasMic() ? "" : "mic=0&"}skill=${encodeURIComponent(skill)}`); } catch (e) { $("err").textContent = e.message; return; }
   if (data.done) { finish(); return; }
   current = data.task;
   promptAudio = data.audio;
   questionAudio = data.questionAudio || null;
+  helpAudio = data.helpAudio || null;
   dots(data.count, data.of);
   $("pick").hidden = true; $("end").hidden = true; $("play").hidden = false;
   const v = $("visual");
@@ -204,6 +206,7 @@ async function next(fresh) {
   $("choices").hidden = !!current.speakOnly;
   $("help").hidden = !current.speakOnly;
   $("say").classList.toggle("big-say", !!current.speakOnly);
+  if (current.speakOnly && !hasMic()) { $("choices").hidden = false; $("help").hidden = true; } // tapping is the only way
   $("say").hidden = !(window.MediaRecorder && navigator.mediaDevices);
   const box = $("choices");
   box.innerHTML = "";
@@ -233,7 +236,7 @@ async function choose(id, btn) {
   box.classList.add("locked");
   let res;
   try {
-    res = await api("/api/game/answer", { key: current.key, choice: id });
+    res = await api("/api/game/answer", { key: current.key, choice: id, noMic: !hasMic() });
   } catch (e) {
     // e.g. the server was restarted and forgot the task: just go on with a new one.
     next(false);
@@ -372,7 +375,8 @@ function finish() {
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
 $("say").onclick = sayAnswer;
 function showHelp() { $("choices").hidden = false; $("help").hidden = true; }
-$("help").onclick = () => { audioCtx(); showHelp(); };
+// Help says the two words ("Ist das ein Hund oder eine Katze?") and shows them written.
+$("help").onclick = () => { audioCtx(); showHelp(); play(helpAudio); };
 
 // The feedback dialog stops a running spoken answer (discarded) and the voice.
 window.feedbackOpened = () => {

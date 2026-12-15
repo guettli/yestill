@@ -83,12 +83,12 @@ func TestAfterAMissComesSomethingKnown(t *testing.T) {
 	}
 	for range 20 {
 		sess := &gameSession{lastMiss: true}
-		if got := chooseNext(sess, cards, now, ""); got != "hoeren:1:Apfel" {
+		if got := chooseNext(sess, cards, now, "", false); got != "hoeren:1:Apfel" {
 			t.Fatalf("after a miss: %s", got)
 		}
 	}
 	// Otherwise the due card comes first.
-	if got := chooseNext(&gameSession{}, cards, now, ""); got != "uhr:1:3" {
+	if got := chooseNext(&gameSession{}, cards, now, "", false); got != "uhr:1:3" {
 		t.Fatalf("due first: %s", got)
 	}
 }
@@ -404,8 +404,11 @@ func TestNamingByTapIsHelpedNotSolved(t *testing.T) {
 		t.Fatalf("helped: correct=%v text=%v", res["correct"], res["text"])
 	}
 	cards, _ := a.db.gameCards(1)
-	if len(cards) != 1 || cards[0].Box != 1 {
-		t.Fatalf("a tapped naming task must come back soon: %+v", cards)
+	if len(cards) != 1 || cards[0].Box != 1 || cards[0].Lapses != 0 {
+		t.Fatalf("a tapped naming task must come back soon, without a lapse: %+v", cards)
+	}
+	if n["helpAudio"] == nil || n["helpAudio"] == "" {
+		t.Fatal("naming tasks bring their spoken help")
 	}
 }
 
@@ -418,6 +421,65 @@ func TestNamingTasksRead(t *testing.T) {
 		task, ok := buildTask(key, time.Now())
 		if !ok || task.Prompt != want[0] || task.said != want[1] || !task.SpeakOnly {
 			t.Errorf("%s: %q / %q", key, task.Prompt, task.said)
+		}
+	}
+}
+
+func TestHelpedNamingClimbsToBoxTwoOnly(t *testing.T) {
+	a := testApp(t)
+	u, _ := newUser(t, a, "kid")
+	task, _ := buildTask("benennen:1:Hund", time.Now())
+	for i, want := range []int{1, 2, 2, 2} {
+		if err := a.db.recordAnswer(u.ID, task, "💡 Hund", answerHelped, false, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		cards, _ := a.db.gameCards(u.ID)
+		if cards[0].Box != want || cards[0].Lapses != 0 {
+			t.Fatalf("helped #%d: box %d lapses %d, want box %d", i+1, cards[0].Box, cards[0].Lapses, want)
+		}
+	}
+	// Saying it moves it on.
+	_ = a.db.recordAnswer(u.ID, task, "🎤 Hund", answerRight, false, time.Now())
+	if cards, _ := a.db.gameCards(u.ID); cards[0].Box != 3 {
+		t.Fatalf("spoken: box %d", cards[0].Box)
+	}
+}
+
+func TestSoundsSaidOnce(t *testing.T) {
+	cs := []gameChoice{{ID: "Wau wau", Label: "Wau wau"}, {ID: "Muh", Label: "Muh"}}
+	for heard, want := range map[string]string{"Wau": "Wau wau", "Wauwau!": "Wau wau", "Muuuh": "Muh", "Wau wau": "Wau wau"} {
+		if got, _ := matchSpokenChoice(heard, cs); got != want {
+			t.Errorf("%q: %q", heard, got)
+		}
+	}
+	alt := []gameChoice{{ID: "Hund", Label: "Hund", Alt: []string{"Wauwau"}}, {ID: "Katze", Label: "Katze"}}
+	if got, _ := matchSpokenChoice("Ein Wauwau!", alt); got != "Hund" {
+		t.Errorf("alt word: %q", got)
+	}
+}
+
+func TestSpeakOnlyIsLimitedInMixedRounds(t *testing.T) {
+	now := time.Now()
+	var cards []gameCard
+	for _, n := range namingNouns {
+		cards = append(cards, gameCard{Key: cardKey("benennen", 1, n.Word), Skill: "benennen", Level: 1, Box: 1, Due: now.Add(-time.Hour)})
+	}
+	// Without a microphone (or after two in a round) no naming task, even when many are due.
+	for range 20 {
+		if k := chooseNext(&gameSession{}, cards, now, "", true); strings.HasPrefix(k, "benennen:") {
+			t.Fatalf("naming chosen without speech: %s", k)
+		}
+	}
+	// Never the easy task after a miss.
+	cards = append(cards, gameCard{Key: "uhr:1:3", Skill: "uhr", Level: 1, Box: 2, Due: now.Add(time.Hour)})
+	for i := range cards {
+		if cards[i].Skill == "benennen" {
+			cards[i].Box = 5
+		}
+	}
+	for range 20 {
+		if k := chooseNext(&gameSession{lastMiss: true}, cards, now, "", false); k != "uhr:1:3" {
+			t.Fatalf("after a miss: %s", k)
 		}
 	}
 }
