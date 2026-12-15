@@ -72,3 +72,29 @@ func TestOpenAIChatError(t *testing.T) {
 		t.Fatalf("err: %v", err)
 	}
 }
+
+func TestOpenAIChatStreamFailures(t *testing.T) {
+	for name, body := range map[string]string{
+		"error mid-stream": "data: {\"choices\":[{\"delta\":{\"content\":\"Oh\"}}]}\n\ndata: {\"error\":{\"message\":\"boom\"}}\n\n",
+		"no [DONE]":        "data: {\"choices\":[{\"delta\":{\"content\":\"Oh\"}}]}\n\n",
+		"length, empty":    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
+		c := &openAIChat{key: "k", model: "m", http: srv.Client(), url: srv.URL}
+		if full, _, err := c.Chat(withUsage(t.Context(), &usage{}), chatRequest{User: "x"}, func(string) {}); err == nil {
+			t.Errorf("%s: no error, got %q", name, full)
+		}
+		srv.Close()
+	}
+	// No space after "data:", content filter = refused.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data:{\"choices\":[{\"delta\":{\"content\":\"Hm.\"},\"finish_reason\":\"content_filter\"}]}\n\ndata:[DONE]\n\n")
+	}))
+	defer srv.Close()
+	c := &openAIChat{key: "k", model: "m", http: srv.Client(), url: srv.URL}
+	use := &usage{}
+	full, refused, err := c.Chat(withUsage(t.Context(), use), chatRequest{User: "xxxxxxxx"}, func(string) {})
+	if err != nil || full != "Hm." || !refused || use.InputTokens == 0 {
+		t.Fatalf("full=%q refused=%v err=%v usage=%+v", full, refused, err, use)
+	}
+}

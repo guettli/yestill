@@ -97,16 +97,18 @@ func (c *openAIChat) Chat(ctx context.Context, req chatRequest, onText func(stri
 	}
 	defer resp.Body.Close()
 	var full strings.Builder
-	refused := false
+	refused, done, finish := false, false, ""
 	var usage *oaUsage
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
-		line, ok := strings.CutPrefix(sc.Text(), "data: ")
+		line, ok := strings.CutPrefix(sc.Text(), "data:")
 		if !ok {
 			continue
 		}
+		line = strings.TrimPrefix(line, " ")
 		if line == "[DONE]" {
+			done = true
 			break
 		}
 		var ev struct {
@@ -115,17 +117,28 @@ func (c *openAIChat) Chat(ctx context.Context, req chatRequest, onText func(stri
 					Content string `json:"content"`
 					Refusal string `json:"refusal"`
 				} `json:"delta"`
+				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
 			Usage *oaUsage `json:"usage"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
 		}
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			continue
+		}
+		if ev.Error != nil {
+			c.estimate(ctx, req, full.String())
+			return "", false, fmt.Errorf("openai chat stream: %s", ev.Error.Message)
 		}
 		if ev.Usage != nil {
 			usage = ev.Usage
 		}
 		for _, ch := range ev.Choices {
-			if ch.Delta.Refusal != "" {
+			if ch.FinishReason != "" {
+				finish = ch.FinishReason
+			}
+			if ch.Delta.Refusal != "" || ch.FinishReason == "content_filter" {
 				refused = true
 			}
 			if ch.Delta.Content != "" {
@@ -134,11 +147,30 @@ func (c *openAIChat) Chat(ctx context.Context, req chatRequest, onText func(stri
 			}
 		}
 	}
-	usage.record(ctx)
+	if usage != nil {
+		usage.record(ctx)
+	} else {
+		c.estimate(ctx, req, full.String()) // stopped early (capped answer): no usage chunk
+	}
 	if err := sc.Err(); err != nil {
 		return "", false, err
 	}
+	if !done {
+		return "", false, fmt.Errorf("openai chat stream: %w", io.ErrUnexpectedEOF)
+	}
+	if finish == "length" && full.Len() == 0 {
+		return "", false, fmt.Errorf("openai chat: token limit reached before any answer (reasoning too long?)")
+	}
 	return full.String(), refused, nil
+}
+
+// estimate records rough token counts (about four characters per token) when OpenAI sent none.
+func (c *openAIChat) estimate(ctx context.Context, req chatRequest, out string) {
+	n := len(strings.Join(req.System, "")) + len(req.User)
+	for _, t := range req.History {
+		n += len(t.User) + len(t.Assistant)
+	}
+	usageFrom(ctx).addTokens(int64(n/4), 0, 0, int64(len(out)/4))
 }
 
 // Summarize asks for a JSON summary (structured output with a strict schema).

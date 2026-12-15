@@ -141,7 +141,7 @@ func TestGameRoundOverHTTP(t *testing.T) {
 		want = 4
 	}
 	if n := len(task["choices"].([]any)); n != want {
-		t.Fatalf("new task should have 2 choices, got %d", n)
+		t.Fatalf("new task should have %d choices, got %d", want, n)
 	}
 	// A wrong answer shows the right one ("Schau mal: …"), never "falsch", with praise to follow.
 	res := answer(task["key"].(string), "nonsense")
