@@ -73,6 +73,7 @@
   <p id="err" class="error"></p>
 </main>
 <script src="/common.js"></script>
+<script src="/feedback.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 let ctx, current = null, promptAudio = null, questionAudio = null, skill = "", rightCount = 0;
@@ -361,6 +362,14 @@ function finish() {
 
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
 $("say").onclick = sayAnswer;
+
+// What the feedback button sends along: the current task.
+window.feedbackContext = () => ({
+  skill,
+  task: current ? { key: current.key, prompt: current.prompt, choices: current.choices.map((c) => c.label) } : null,
+  screen: !$("play").hidden ? "Aufgabe" : !$("end").hidden ? "Ende der Runde" : "Auswahl",
+  heard: $("heard").textContent,
+});
 $("again").onclick = () => { audioCtx(); if (current && !$("play").hidden) play(questionAudio || promptAudio); };
 $("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
 

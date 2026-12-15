@@ -132,3 +132,4 @@ body.offline #mic { background: #adb5bd; animation: none; }
 .bye-end { font-size: 2rem; margin: 0; }
 .alert-badge { background: #e03131; color: #fff; border-radius: 10px; padding: 2px 10px; font-weight: 700; }
 .bubble.alert-line { outline: 3px solid #e03131; }
+.fb-item { border-top: 1px solid var(--border); padding: 10px 0; }

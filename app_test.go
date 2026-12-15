@@ -1246,3 +1246,48 @@ func TestSetupEndpoints(t *testing.T) {
 		t.Fatalf("non-admin: %d", rec.Code)
 	}
 }
+
+func TestFeedback(t *testing.T) {
+	a := testApp(t)
+	_, adminCookie := newUser(t, a, "papa")
+	_, kidCookie := newUser(t, a, "kid") // not even approved: feedback still works
+	h := a.routes()
+	send := func(c *http.Cookie, fields map[string]string, audio bool) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		for k, v := range fields {
+			_ = mw.WriteField(k, v)
+		}
+		if audio {
+			fw, _ := mw.CreateFormFile("audio", "feedback.webm")
+			_, _ = fw.Write([]byte("x"))
+		}
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/feedback", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		return do(t, h, req, c)
+	}
+	if rec := send(kidCookie, map[string]string{"text": "Das Bild war zu klein.", "page": "/talk.html", "context": `{"state":"idle"}`}, false); rec.Code != http.StatusOK {
+		t.Fatalf("feedback: %d %s", rec.Code, rec.Body)
+	}
+	if rec := send(adminCookie, map[string]string{"page": "/games.html"}, true); !strings.Contains(rec.Body.String(), "🎤") {
+		t.Fatalf("dictated feedback: %s", rec.Body)
+	}
+	if rec := send(adminCookie, map[string]string{"page": "/x"}, false); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty feedback: %d", rec.Code)
+	}
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback", nil), adminCookie)
+	if !strings.Contains(rec.Body.String(), "Das Bild war zu klein.") || !strings.Contains(rec.Body.String(), `\"state\":\"idle\"`) {
+		t.Fatalf("list: %s", rec.Body)
+	}
+	if rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/admin/feedback/1/done", nil), adminCookie); rec.Code != http.StatusOK {
+		t.Fatalf("done: %d", rec.Code)
+	}
+	md := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback?format=md", nil), adminCookie).Body.String()
+	if strings.Contains(md, "zu klein") || !strings.Contains(md, "/games.html") {
+		t.Fatalf("markdown export shows open feedback only: %s", md)
+	}
+	if rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback", nil), kidCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("children cannot read feedback: %d", rec.Code)
+	}
+}

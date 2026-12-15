@@ -407,3 +407,15 @@ func validateUpdate(u userUpdate) string {
 	}
 	return ""
 }
+
+// requireLogin allows any logged-in user, approved or not (e.g. feedback while waiting).
+func (a *app) requireLogin(h userHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		u := a.currentUser(r)
+		if u == nil {
+			httpError(w, "not logged in", http.StatusUnauthorized)
+			return
+		}
+		h(w, r, u)
+	}
+}

@@ -197,6 +197,9 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/game/spoken", a.requireApproved(a.gameSpoken))
 	mux.HandleFunc("GET /api/admin/users/{id}/games", a.requireAdmin(a.adminGameProgress))
 	mux.HandleFunc("POST /api/admin/selftest", a.requireAdmin(a.adminSelftest))
+	mux.HandleFunc("POST /api/feedback", a.requireLogin(a.postFeedback))
+	mux.HandleFunc("GET /api/admin/feedback", a.requireAdmin(a.adminFeedback))
+	mux.HandleFunc("POST /api/admin/feedback/{id}/done", a.requireAdmin(a.adminFeedbackDone))
 	mux.HandleFunc("GET /api/admin/voice-preview", a.requireAdmin(a.adminVoicePreview))
 	mux.HandleFunc("POST /api/admin/stt-test", a.requireAdmin(a.adminSTTTest))
 

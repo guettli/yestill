@@ -12,10 +12,17 @@
     <h1>Admin</h1>
     <span class="row"><a href="/setup.html"><button>Einrichtung</button></a><a href="/talk.html"><button>Zum Sprechen</button></a><button onclick="logout()">Abmelden</button></span>
   </div>
+  <div class="card">
+    <div class="topbar"><h2 style="margin:0">Feedback</h2>
+      <span class="row"><a href="/api/admin/feedback?format=md" target="_blank"><button>Offene als Markdown</button></a>
+      <button id="fbAll">Erledigte zeigen</button></span></div>
+    <div id="feedback"></div>
+  </div>
   <div id="users"></div>
   <p id="err" class="error"></p>
 </main>
 <script src="/common.js"></script>
+<script src="/feedback.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -68,6 +75,7 @@ function card(u) {
       <label class="muted">Pause bis Ende der Aufnahme (s)
         <input name="pauseSeconds" type="number" min="0.5" max="8" step="0.5" value="${u.pauseSeconds}" style="width:90px">
       </label>
+      <label class="muted"><input type="checkbox" name="showFeedback" style="width:auto" ${u.showFeedback ? "checked" : ""}> Feedback-Knopf (💬) auf den Seiten des Kindes</label>
       <label class="muted">Tschüss-Knopf hervorheben nach (min, 0 = nie)
         <input name="sessionMinutes" type="number" min="0" max="120" step="1" value="${u.sessionMinutes}" style="width:90px">
       </label>
@@ -98,6 +106,7 @@ function card(u) {
         waitSeconds: parseFloat(q("[name=waitSeconds]").value),
         useMemories: q("[name=useMemories]").checked,
         sessionMinutes: parseInt(q("[name=sessionMinutes]").value, 10),
+        showFeedback: q("[name=showFeedback]").checked,
       });
       q(".saved").textContent = "gespeichert";
     } catch (e) { $("err").textContent = e.message; }
@@ -205,6 +214,39 @@ async function showMemories(u, box) {
     box.appendChild(row);
   }
 }
+let showDone = false;
+async function loadFeedback() {
+  let items;
+  try { items = await api("/api/admin/feedback"); } catch (e) { $("err").textContent = e.message; return; }
+  const box = $("feedback");
+  box.innerHTML = "";
+  const shown = items.filter((f) => showDone || !f.done);
+  if (!shown.length) { const p = document.createElement("p"); p.className = "muted"; p.textContent = "Kein offenes Feedback. Der 💬-Knopf unten rechts ist auf jeder Seite."; box.appendChild(p); return; }
+  for (const f of shown) {
+    const d = document.createElement("div");
+    d.className = "fb-item" + (f.done ? " muted" : "");
+    const head = document.createElement("div");
+    head.className = "muted";
+    head.textContent = `#${f.id} · ${new Date(f.ts).toLocaleString()} · ${f.user} · ${f.page}`;
+    const text = document.createElement("p");
+    text.style.whiteSpace = "pre-wrap";
+    text.textContent = f.text;
+    const ctx = document.createElement("details");
+    const sum = document.createElement("summary"); sum.textContent = "Kontext";
+    const pre = document.createElement("pre"); pre.style.whiteSpace = "pre-wrap"; pre.style.fontSize = ".8rem";
+    try { pre.textContent = JSON.stringify(JSON.parse(f.context), null, 2); } catch { pre.textContent = f.context; }
+    ctx.append(sum, pre);
+    const done = document.createElement("button");
+    done.textContent = f.done ? "Wieder öffnen" : "Erledigt";
+    done.onclick = async () => {
+      try { await api(`/api/admin/feedback/${f.id}/done?done=${f.done ? 0 : 1}`, {}); loadFeedback(); } catch (e) { $("err").textContent = e.message; }
+    };
+    d.append(head, text, ctx, done);
+    box.appendChild(d);
+  }
+}
+$("fbAll").onclick = () => { showDone = !showDone; $("fbAll").textContent = showDone ? "Erledigte ausblenden" : "Erledigte zeigen"; loadFeedback(); };
+loadFeedback();
 load();
 </script>
 </body>

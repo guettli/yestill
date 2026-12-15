@@ -76,6 +76,11 @@ Unter `/admin.html` pro Kind:
 - **Bericht** für Eltern und Logopädie (7–90 Tage, drucken/PDF oder CSV): gesagt/verstanden,
   typische Länge, Zielwörter spontan oder nachgesprochen, längste Äußerungen, Notizen.
 - **Tschüss-Knopf hervorheben** nach einer Übungszeit (Standard 10 Minuten).
+- **Feedback:** Auf jeder Seite unten rechts 💬: schreiben oder diktieren, die Seite und was gerade
+  zu sehen war gehen mit. Im Admin-Bereich oben gesammelt, „Erledigt“ abhaken, offene als Markdown
+  exportieren (zum Weitergeben an Entwickler). Pro Kind abschaltbar.
+- **Einrichtung** (`/setup.html`): Selbsttest von Stimme, Spracherkennung und KI, Stimme anhören,
+  Mikrofon testen, Checkliste für den ersten Einsatz.
 
 ## Erste Einrichtung
 
