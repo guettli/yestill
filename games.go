@@ -71,6 +71,9 @@ func nextBox(box int, correct bool) int {
 	if !correct {
 		return 1
 	}
+	if box == 0 {
+		return 2 // solved at the first try: see it again tomorrow
+	}
 	if box+1 >= len(boxIntervals) {
 		return len(boxIntervals) - 1
 	}
@@ -191,7 +194,7 @@ var gameSkills = []*gameSkill{
 					}
 				}
 			}
-			return gameTask{Prompt: "Zeig mir die Farbe " + item + ".", Choices: shuffled(cs), answer: item, said: "Das ist " + item + "."}
+			return gameTask{Prompt: "Zeig mir die Farbe " + strings.ToUpper(item[:1]) + item[1:] + ".", Choices: shuffled(cs), answer: item, said: "Das ist " + item + "."}
 		},
 	},
 	{
@@ -256,6 +259,9 @@ var gameSkills = []*gameSkill{
 				case 45:
 					return "Viertel vor " + hourWords[next]
 				}
+				if h == 1 {
+					return "ein Uhr"
+				}
 				return hourWords[h] + " Uhr"
 			}
 			answer := label(h, minute)
@@ -271,7 +277,14 @@ var gameSkills = []*gameSkill{
 				fmt.Sscan(o, &oh)
 				cs = append(cs, gameChoice{ID: label(oh, minute), Label: label(oh, minute)})
 			}
-			if level == 3 {
+			switch level {
+			case 2:
+				// "halb drei" when the clock shows 2:30 is the classic mistake
+				wrong := "halb " + hourWords[h]
+				if wrong != answer {
+					cs[len(cs)-1] = gameChoice{ID: wrong, Label: wrong}
+				}
+			case 3:
 				// also "the other quarter" of the same hour, a typical confusion
 				cs[len(cs)-1] = gameChoice{ID: label(h, 45), Label: label(h, 45)}
 			}
@@ -283,11 +296,12 @@ var gameSkills = []*gameSkill{
 		ID: "wo", Emoji: "📍", Label: "Wo ist …?", Levels: 3,
 		items: func(level int) []string {
 			var rels []string
+			// The order children usually learn them in.
 			switch level {
 			case 1:
-				rels = []string{"auf", "unter"}
+				rels = []string{"in", "auf"}
 			case 2:
-				rels = []string{"neben", "in"}
+				rels = []string{"unter", "neben"}
 			default:
 				rels = []string{"vor", "hinter"}
 			}
@@ -307,12 +321,15 @@ var gameSkills = []*gameSkill{
 			if rel == "in" {
 				sentence = obj.nominative() + " ist in " + ref.dative() + "."
 			}
-			// The other relations of the same level, plus one from level 1, as distractors.
-			pool := map[int][]string{1: {"auf", "unter", "neben"}, 2: {"neben", "in", "auf"}, 3: {"vor", "hinter", "neben"}}[level]
+			// Distractors use the same reference object: only the relation differs.
+			pool := map[string][]string{
+				"Kiste": {"in", "auf", "neben"},
+				"Stuhl": {"auf", "unter", "neben"},
+				"Baum":  {"vor", "hinter", "neben"},
+			}[ref.Word]
 			var cs []gameChoice
 			for _, r := range append([]string{rel}, pickOthers(pool, rel, 2)...) {
-				rr := whereRef(r)
-				cs = append(cs, gameChoice{ID: r, Label: r, Scene: &gameScene{Object: obj.Emoji, Ref: rr.Emoji, Rel: r}})
+				cs = append(cs, gameChoice{ID: r, Label: r, Scene: &gameScene{Object: obj.Emoji, Ref: ref.Emoji, Rel: r}})
 			}
 			return gameTask{Prompt: "Zeig mir: " + sentence, Choices: shuffled(dedupeChoices(cs)), answer: rel, said: sentence}
 		},
@@ -333,7 +350,7 @@ func whereObject(w string) noun {
 // whereRef is the reference object that makes a relation easy to show.
 func whereRef(rel string) noun {
 	switch rel {
-	case "in":
+	case "in", "auf":
 		return noun{"Kiste", "📦", "die"}
 	case "vor", "hinter":
 		return noun{"Baum", "🌳", "der"}

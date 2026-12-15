@@ -188,10 +188,17 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await kid.goto("/games.html");
   await kid.locator(".topic", { hasText: "Uhr" }).click();
   await expect(kid.locator("svg.clock")).toBeVisible();
-  for (let i = 0; i < 8; i++) {
+  // Tap the first picture; after a miss, tap the highlighted right one (errorless learning).
+  for (let i = 0; i < 8 && !(await kid.locator("#end").isVisible()); i++) {
     await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });
-    await kid.locator(".gchoice").first().click();
+    const first = kid.locator(".gchoice").first();
+    await first.click();
     await expect(kid.locator(".gchoice.right")).toHaveCount(1);
+    if (!(await first.evaluate((el) => el.classList.contains("right")))) {
+      await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });
+      await kid.locator(".gchoice.right").click();
+    }
+    await expect(kid.locator(".gchoice.right")).toHaveCount(0, { timeout: 10_000 }).catch(() => {});
   }
   await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
   await expect(kid.locator("#stars")).toContainText("⭐");

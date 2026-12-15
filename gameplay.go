@@ -42,8 +42,9 @@ func (s *store) gameCards(userID int64) ([]gameCard, error) {
 	return out, rows.Err()
 }
 
-// recordAnswer moves the card to its next box and logs the answer.
-func (s *store) recordAnswer(userID int64, t gameTask, choice string, correct bool, now time.Time) error {
+// recordAnswer moves the card to its next box and logs the answer. A reward task (an easy card
+// after a miss, answered before it was due) keeps its box so its schedule is not stretched.
+func (s *store) recordAnswer(userID int64, t gameTask, choice string, correct, reward bool, now time.Time) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -54,8 +55,15 @@ func (s *store) recordAnswer(userID int64, t gameTask, choice string, correct bo
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	box = nextBox(box, correct)
-	due := now.Add(boxIntervals[box]).UTC().Format(time.RFC3339)
+	var due string
+	if reward && correct && box > 0 {
+		if err := tx.QueryRow(`SELECT due FROM game_cards WHERE user_id = ? AND key = ?`, userID, t.Key).Scan(&due); err != nil {
+			return err
+		}
+	} else {
+		box = nextBox(box, correct)
+		due = now.Add(boxIntervals[box]).UTC().Format(time.RFC3339)
+	}
 	c, l := 0, 0
 	if correct {
 		c = 1
@@ -80,7 +88,7 @@ func (s *store) recordAnswer(userID int64, t gameTask, choice string, correct bo
 
 const (
 	gameSessionLength = 8 // tasks per round
-	unlockAfter       = 3 // cards of a level that must be solved twice before the next level opens
+	unlockAfter       = 3 // secure cards (box >= 3) of a level before the next level opens
 )
 
 // unlockedLevel is the highest level of a skill the child may get new tasks from.
@@ -93,7 +101,7 @@ func unlockedLevel(s *gameSkill, cards []gameCard) int {
 				secure++
 			}
 		}
-		if secure < unlockAfter {
+		if secure < min(unlockAfter, len(s.items(level))) {
 			break
 		}
 		level++
@@ -102,11 +110,13 @@ func unlockedLevel(s *gameSkill, cards []gameCard) int {
 }
 
 type gameSession struct {
-	current  *gameTask
-	lastMiss bool
-	count    int
-	skillIdx int
-	recent   []string // keys of the last tasks, to avoid repeats
+	current   *gameTask
+	reward    bool // the current task is an easy one after a miss: does not move its box
+	lastMiss  bool
+	missesRow int
+	count     int
+	skillIdx  int
+	recent    []string // keys of the last tasks, to avoid repeats
 }
 
 // chooseNext picks the next card: after a miss something the child knows well; otherwise due
@@ -127,15 +137,20 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string)
 	recent := func(k string) bool { return contains(sess.recent, k) }
 
 	if sess.lastMiss {
-		// Success first: a card solved securely before, else the easiest new task.
-		var known []gameCard
-		for _, c := range cards {
-			if inSkills(c) && c.Box >= 2 && !recent(c.Key) {
-				known = append(known, c)
+		// Success first: the best known card (highest box, fewest misses, lowest level).
+		var best *gameCard
+		for i, c := range cards {
+			if !inSkills(c) || c.Box < 2 || recent(c.Key) {
+				continue
+			}
+			if best == nil || c.Box > best.Box || c.Box == best.Box && (c.Lapses < best.Lapses ||
+				c.Lapses == best.Lapses && c.Level < best.Level) {
+				best = &cards[i]
 			}
 		}
-		if len(known) > 0 {
-			return known[rand.IntN(len(known))].Key
+		if best != nil {
+			sess.reward = true
+			return best.Key
 		}
 		s := skills[rand.IntN(len(skills))]
 		items := s.items(1)
@@ -162,6 +177,9 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string)
 		s := skills[sess.skillIdx%len(skills)]
 		sess.skillIdx++
 		level := unlockedLevel(s, cards)
+		if level > 1 && rand.IntN(10) < 3 {
+			level = 1 + rand.IntN(level-1) // sometimes new items of an easier level: variety
+		}
 		var fresh []string
 		for _, it := range s.items(level) {
 			k := cardKey(s.ID, level, it)
@@ -174,7 +192,8 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string)
 		}
 	}
 
-	// Everything seen and nothing due: practise the card that is due next.
+	// Everything seen and nothing due: practise the card that is due next (as a reward, so its
+	// schedule is not stretched).
 	var next *gameCard
 	for i, c := range cards {
 		if inSkills(c) && !recent(c.Key) && (next == nil || c.Due.Before(next.Due)) {
@@ -182,10 +201,13 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string)
 		}
 	}
 	if next != nil {
+		sess.reward = true
 		return next.Key
 	}
-	s := skills[0]
-	return cardKey(s.ID, 1, s.items(1)[0])
+	// Only recent cards are left (e.g. a skill with a single item): any item, least recent first.
+	s := skills[rand.IntN(len(skills))]
+	items := s.items(unlockedLevel(s, cards))
+	return cardKey(s.ID, unlockedLevel(s, cards), items[rand.IntN(len(items))])
 }
 
 // ---- HTTP
@@ -193,9 +215,12 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string)
 type gamer struct {
 	mu       sync.Mutex
 	sessions map[int64]*gameSession
+	cache    map[cueKey]turnEvent
 }
 
-func newGamer() *gamer { return &gamer{sessions: map[int64]*gameSession{}} }
+func newGamer() *gamer {
+	return &gamer{sessions: map[int64]*gameSession{}, cache: map[cueKey]turnEvent{}}
+}
 
 func (g *gamer) session(userID int64) *gameSession {
 	g.mu.Lock()
@@ -227,24 +252,24 @@ func (a *app) gameSkillsList(w http.ResponseWriter, r *http.Request, u *user) {
 
 // gameNext returns the next task with its prompt spoken in the child's voice.
 func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
-	sess := a.games.session(u.ID)
-	a.games.mu.Lock()
-	if r.URL.Query().Get("new") == "1" {
-		sess.count, sess.lastMiss, sess.recent = 0, false, nil
-	}
-	done := sess.count >= gameSessionLength
-	a.games.mu.Unlock()
-	if done {
-		writeJSON(w, map[string]any{"done": true})
-		return
-	}
 	cards, err := a.db.gameCards(u.ID)
 	if err != nil {
 		httpError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
 	now := time.Now()
+	sess := a.games.session(u.ID)
 	a.games.mu.Lock()
+	if r.URL.Query().Get("new") == "1" {
+		sess.count, sess.lastMiss, sess.missesRow, sess.recent = 0, false, 0, nil
+	}
+	// A round ends after its tasks, or early after three misses in a row (stop while it's fun).
+	if sess.count >= gameSessionLength || sess.missesRow >= 3 {
+		a.games.mu.Unlock()
+		writeJSON(w, map[string]any{"done": true})
+		return
+	}
+	sess.reward = false
 	key := chooseNext(sess, cards, now, r.URL.Query().Get("skill"))
 	t, ok := buildTask(key, now)
 	if !ok {
@@ -252,15 +277,43 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 		httpError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	box := 0
+	for _, c := range cards {
+		if c.Key == key {
+			box = c.Box
+		}
+	}
+	if box <= 1 {
+		t.Choices = twoChoices(t.Choices, t.answer) // new or missed tasks: easier with two pictures
+	}
 	sess.current = &t
 	sess.recent = append(sess.recent, key)
 	if len(sess.recent) > 4 {
 		sess.recent = sess.recent[1:]
 	}
+	count := sess.count
 	a.games.mu.Unlock()
 	loc := localeFor(u.Lang)
-	prompt := a.cachedSay(r, u, loc.voice(u.Tempo), t.Prompt)
-	writeJSON(w, map[string]any{"task": t, "audio": prompt.Audio, "count": sess.count, "of": gameSessionLength})
+	prompt := a.gameSay(r, u, loc.voice(u.Tempo), t.Prompt)
+	writeJSON(w, map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": gameSessionLength})
+}
+
+// twoChoices keeps the right answer and one other choice, in the original order.
+func twoChoices(cs []gameChoice, answer string) []gameChoice {
+	if len(cs) <= 2 {
+		return cs
+	}
+	var out []gameChoice
+	other := false
+	for _, c := range cs {
+		if c.ID == answer {
+			out = append(out, c)
+		} else if !other {
+			out = append(out, c)
+			other = true
+		}
+	}
+	return out
 }
 
 func (a *app) gameAnswer(w http.ResponseWriter, r *http.Request, u *user) {
@@ -281,30 +334,44 @@ func (a *app) gameAnswer(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	correct := req.Choice == t.answer
+	reward := sess.reward
 	sess.current = nil
 	sess.lastMiss = !correct
 	sess.count++
+	if correct {
+		sess.missesRow = 0
+	} else {
+		sess.missesRow++
+	}
 	a.games.mu.Unlock()
 
-	if err := a.db.recordAnswer(u.ID, *t, req.Choice, correct, time.Now()); err != nil {
+	if err := a.db.recordAnswer(u.ID, *t, req.Choice, correct, reward, time.Now()); err != nil {
 		log.Printf("game: %v", err)
 	}
-	// Always positive: praise, or "Fast!" with the right answer.
-	text := praise[rand.IntN(len(praise))] + " " + t.said
-	if !correct {
-		text = "Fast! Schau mal: " + t.said
-	}
+	// Always positive. Right: praise, then the answer as a sentence. Not right: "Schau mal: …"
+	// with the right picture highlighted; the child taps it and hears the praise ("after").
 	loc := localeFor(u.Lang)
-	ev := a.cachedSay(r, u, loc.voice(u.Tempo), text)
-	writeJSON(w, map[string]any{"correct": correct, "answer": t.answer, "text": text, "audio": ev.Audio})
+	voice := loc.voice(u.Tempo)
+	p := praise[rand.IntN(len(praise))]
+	var clips []string
+	text := p + " " + t.said
+	if correct {
+		clips = []string{a.gameSay(r, u, voice, p).Audio, a.gameSay(r, u, voice, t.said).Audio}
+	} else {
+		text = "Schau mal: " + t.said
+		clips = []string{a.gameSay(r, u, voice, "Schau mal:").Audio, a.gameSay(r, u, voice, t.said).Audio}
+	}
+	writeJSON(w, map[string]any{"correct": correct, "answer": t.answer, "text": text, "clips": clips,
+		"after": a.gameSay(r, u, voice, p).Audio})
 }
 
-// cachedSay synthesizes text in the child's voice, cached (game prompts and feedback repeat a lot).
-func (a *app) cachedSay(r *http.Request, u *user, voice, text string) turnEvent {
+// gameSay synthesizes text in the child's voice, cached in the games' own cache (prompts and
+// feedback repeat a lot; praise and answer are separate clips so they are not multiplied).
+func (a *app) gameSay(r *http.Request, u *user, voice, text string) turnEvent {
 	key := cueKey{voice, text}
-	a.talk.mu.Lock()
-	ev, ok := a.talk.cueCache[key]
-	a.talk.mu.Unlock()
+	a.games.mu.Lock()
+	ev, ok := a.games.cache[key]
+	a.games.mu.Unlock()
 	if ok {
 		return ev
 	}
@@ -314,12 +381,12 @@ func (a *app) cachedSay(r *http.Request, u *user, voice, text string) turnEvent 
 		log.Printf("usage: %v", err)
 	}
 	if ev.Audio != "" {
-		a.talk.mu.Lock()
-		if len(a.talk.cueCache) > 2000 {
-			a.talk.cueCache = map[cueKey]turnEvent{}
+		a.games.mu.Lock()
+		if len(a.games.cache) > 5000 { // a few voices x all prompts and answers
+			a.games.cache = map[cueKey]turnEvent{}
 		}
-		a.talk.cueCache[key] = ev
-		a.talk.mu.Unlock()
+		a.games.cache[key] = ev
+		a.games.mu.Unlock()
 	}
 	return ev
 }

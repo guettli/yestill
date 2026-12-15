@@ -49,12 +49,14 @@ func TestSomeTasksReadWell(t *testing.T) {
 		"wochentage:2:Montag":  {"Heute ist Montag. Welcher Tag ist morgen?", "Nach Montag kommt Dienstag."},
 		"wochentage:3:Sonntag": {"Heute ist Sonntag. Welcher Tag war gestern?", "Vor Sonntag kommt Samstag."},
 		"uhr:1:3":              {"Wie spät ist es?", "Es ist drei Uhr."},
+		"uhr:1:1":              {"Wie spät ist es?", "Es ist ein Uhr."},
 		"uhr:2:3":              {"Wie spät ist es?", "Es ist halb vier."},
 		"uhr:3:12":             {"Wie spät ist es?", "Es ist Viertel nach zwölf."},
 		"hoeren:1:Apfel":       {"Zeig mir den Apfel.", "Das ist der Apfel."},
 		"hoeren:1:Katze":       {"Zeig mir die Katze.", "Das ist die Katze."},
-		"wo:1:unter:Katze":     {"Zeig mir: Die Katze ist unter dem Stuhl.", "Die Katze ist unter dem Stuhl."},
-		"wo:2:in:Ball":         {"Zeig mir: Der Ball ist in der Kiste.", "Der Ball ist in der Kiste."},
+		"wo:2:unter:Katze":     {"Zeig mir: Die Katze ist unter dem Stuhl.", "Die Katze ist unter dem Stuhl."},
+		"wo:1:in:Ball":         {"Zeig mir: Der Ball ist in der Kiste.", "Der Ball ist in der Kiste."},
+		"wo:1:auf:Ente":        {"Zeig mir: Die Ente ist auf der Kiste.", "Die Ente ist auf der Kiste."},
 		"wo:3:hinter:Hund":     {"Zeig mir: Der Hund ist hinter dem Baum.", "Der Hund ist hinter dem Baum."},
 	} {
 		task, ok := buildTask(key, now)
@@ -65,7 +67,7 @@ func TestSomeTasksReadWell(t *testing.T) {
 }
 
 func TestLeitnerBoxes(t *testing.T) {
-	if nextBox(0, true) != 1 || nextBox(1, true) != 2 || nextBox(5, false) != 1 || nextBox(len(boxIntervals)-1, true) != len(boxIntervals)-1 {
+	if nextBox(0, true) != 2 || nextBox(1, true) != 2 || nextBox(5, false) != 1 || nextBox(len(boxIntervals)-1, true) != len(boxIntervals)-1 {
 		t.Fatal("box arithmetic")
 	}
 }
@@ -128,10 +130,15 @@ func TestGameRoundOverHTTP(t *testing.T) {
 	if first["audio"] == "" || task["prompt"] == "" {
 		t.Fatalf("task: %+v", first)
 	}
-	// A wrong answer gets "Fast!" and the right answer, never "falsch".
+	// A new task starts with two pictures.
+	if n := len(task["choices"].([]any)); n != 2 {
+		t.Fatalf("new task should have 2 choices, got %d", n)
+	}
+	// A wrong answer shows the right one ("Schau mal: …"), never "falsch", with praise to follow.
 	res := answer(task["key"].(string), "nonsense")
-	if res["correct"] != false || !strings.HasPrefix(res["text"].(string), "Fast! Schau mal:") || strings.Contains(res["text"].(string), "falsch") {
-		t.Fatalf("miss: %+v", res)
+	if res["correct"] != false || !strings.HasPrefix(res["text"].(string), "Schau mal:") || strings.Contains(res["text"].(string), "falsch") ||
+		len(res["clips"].([]any)) != 2 || res["after"] == "" {
+		t.Fatalf("miss: correct=%v text=%q", res["correct"], res["text"])
 	}
 	// The same task cannot be answered twice.
 	if rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(`{"key":"x","choice":"y"}`)), c); rec.Code != http.StatusConflict {
@@ -142,7 +149,7 @@ func TestGameRoundOverHTTP(t *testing.T) {
 		tk := n["task"].(map[string]any)
 		r := answer(tk["key"].(string), a.games.session(kid.ID).current.answer)
 		if r["correct"] != true {
-			t.Fatalf("right answer not accepted: %+v", r)
+			t.Fatalf("right answer not accepted: %q", r["text"])
 		}
 	}
 	if done := next(""); done["done"] != true {
@@ -151,5 +158,42 @@ func TestGameRoundOverHTTP(t *testing.T) {
 	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/users/2/games", nil), adminCookie)
 	if !strings.Contains(rec.Body.String(), `"answers"`) {
 		t.Fatalf("progress: %s", rec.Body)
+	}
+}
+
+func TestWeekdaysLeaveLevelOne(t *testing.T) {
+	s := skillByID("wochentage")
+	cards := []gameCard{{Key: "wochentage:1:heute", Skill: "wochentage", Level: 1, Box: 3}}
+	if unlockedLevel(s, cards) != 2 {
+		t.Fatal("a level with one item opens the next one when that item is secure")
+	}
+}
+
+func TestWhereChoicesShareTheReference(t *testing.T) {
+	for range 20 {
+		task, _ := buildTask("wo:1:in:Katze", time.Now())
+		for _, c := range task.Choices {
+			if c.Scene.Ref != "📦" {
+				t.Fatalf("all choices must show the box: %v", c.Scene)
+			}
+		}
+	}
+}
+
+func TestRoundEndsAfterThreeMissesInARow(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	h := a.routes()
+	for i := 0; i < 3; i++ {
+		rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next", nil), c)
+		var n map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &n)
+		key := n["task"].(map[string]any)["key"].(string)
+		body := `{"key":"` + key + `","choice":"nonsense"}`
+		do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(body)), c)
+	}
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next", nil), c)
+	if !strings.Contains(rec.Body.String(), `"done":true`) {
+		t.Fatal("round should end after three misses in a row")
 	}
 }

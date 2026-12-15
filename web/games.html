@@ -84,6 +84,8 @@ async function play(b64) {
       src.buffer = buf;
       src.connect(ctx.destination);
       src.onended = resolve;
+      // iOS may suspend audio (screen locked): never wait forever.
+      setTimeout(resolve, buf.duration * 1000 + 1500);
       currentSource = src;
       src.start();
     });
@@ -109,7 +111,7 @@ function clockSVG(h, m) {
     add("line", { x1: 100, y1: 100, x2: 100 + len * Math.cos(a), y2: 100 + len * Math.sin(a), stroke: color, "stroke-width": w, "stroke-linecap": "round" });
   };
   hand(((h % 12) + m / 60) * 30, 46, 9, "#2b2b2b");   // short, thick: hours
-  hand(m * 6, 70, 5, "#1c7ed6");                     // long, blue: minutes
+  hand(m * 6, 60, 5, "#1c7ed6");                     // long, blue: minutes
   add("circle", { cx: 100, cy: 100, r: 7, fill: "#2b2b2b" });
   return svg;
 }
@@ -179,20 +181,46 @@ async function choose(id, btn) {
   if (box.classList.contains("locked")) return;
   box.classList.add("locked");
   let res;
-  try { res = await api("/api/game/answer", { key: current.key, choice: id }); } catch (e) { $("err").textContent = e.message; box.classList.remove("locked"); return; }
+  try {
+    res = await api("/api/game/answer", { key: current.key, choice: id });
+  } catch (e) {
+    // e.g. the server was restarted and forgot the task: just go on with a new one.
+    next(false);
+    return;
+  }
   for (const b of box.children) {
     if (b.dataset.id === res.answer) b.classList.add("right");
     else b.classList.add("dim");
   }
   if (res.correct) {
     rightCount++;
-    const s = $("star");
-    s.hidden = false; s.classList.remove("celebrate"); void s.offsetWidth; s.classList.add("celebrate");
+    celebrate();
+    for (const c of res.clips) await play(c);
+    await sleep(600);
+    $("star").hidden = true;
+    next(false);
+    return;
   }
-  await play(res.audio);
-  await sleep(res.correct ? 600 : 1500); // after a miss: time to look at the right answer
+  // Errorless: show and say the right answer, then the child taps it and ends with a success.
+  for (const c of res.clips) await play(c);
+  const right = [...box.children].find((b) => b.dataset.id === res.answer);
+  await new Promise((resolve) => {
+    for (const b of box.children) b.onclick = null;
+    right.onclick = resolve;
+    box.classList.remove("locked");
+    for (const b of box.children) if (b !== right) b.style.pointerEvents = "none";
+  });
+  box.classList.add("locked");
+  celebrate();
+  await play(res.after);
+  await sleep(500);
   $("star").hidden = true;
   next(false);
+}
+
+function celebrate() {
+  const s = $("star");
+  s.hidden = false; s.classList.remove("celebrate"); void s.offsetWidth; s.classList.add("celebrate");
 }
 
 function finish() {
