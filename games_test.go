@@ -284,3 +284,57 @@ func TestSpokenGameAnswer(t *testing.T) {
 		t.Fatalf("spoken right: correct=%v text=%v", out["correct"], out["text"])
 	}
 }
+
+func TestSpokenFormsWithDigits(t *testing.T) {
+	clock := []gameChoice{{ID: "drei Uhr", Label: "drei Uhr"}, {ID: "sieben Uhr", Label: "sieben Uhr"}}
+	for heard, want := range map[string]string{"Es ist 3 Uhr.": "drei Uhr", "sieben": "sieben Uhr"} {
+		if got, _ := matchSpokenChoice(heard, clock); got != want {
+			t.Errorf("%q: %q", heard, got)
+		}
+	}
+	half := []gameChoice{{ID: "halb vier", Label: "halb vier"}, {ID: "halb acht", Label: "halb acht"}}
+	if got, _ := matchSpokenChoice("halb 4", half); got != "halb vier" {
+		t.Errorf("halb 4: %q", got)
+	}
+	one := []gameChoice{{ID: "eins", Label: "1", Emoji: "●"}, {ID: "drei", Label: "3", Emoji: "●●●"}}
+	if got, _ := matchSpokenChoice("ein Apfel", one); got != "eins" {
+		t.Errorf("ein Apfel: %q", got)
+	}
+	// "ein" alone is in too many sentences to stand for "ein Uhr".
+	oneClock := []gameChoice{{ID: "ein Uhr", Label: "ein Uhr"}, {ID: "fünf Uhr", Label: "fünf Uhr"}}
+	if got, _ := matchSpokenChoice("ein Hund", oneClock); got != "" {
+		t.Errorf("ein Hund: %q", got)
+	}
+}
+
+func TestSpokenWrongAnswerIsNotCounted(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	h := a.routes()
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?skill=hoeren", nil), c)
+	var n map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &n)
+	key := n["task"].(map[string]any)["key"].(string)
+	cur := a.games.session(1).current
+	wrong := ""
+	for _, ch := range cur.Choices {
+		if ch.ID != cur.answer {
+			wrong = ch.Label
+		}
+	}
+	a.talk.stt = &fixedSTT{text: wrong}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("key", key)
+	fw, _ := mw.CreateFormFile("audio", "a.webm")
+	_, _ = fw.Write([]byte("x"))
+	_ = mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/game/spoken", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if !strings.Contains(do(t, h, req, c).Body.String(), `"understood":false`) {
+		t.Fatal("a wrong spoken answer must only give the hint")
+	}
+	if cards, _ := a.db.gameCards(1); len(cards) != 0 {
+		t.Fatalf("nothing may be recorded: %+v", cards)
+	}
+}

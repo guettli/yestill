@@ -332,11 +332,22 @@ func (a *app) gameAnswer(w http.ResponseWriter, r *http.Request, u *user) {
 		httpError(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	a.answerTask(w, r, u, req.Key, req.Choice, false)
+	a.answerTask(w, r, u, req.Key, req.Choice, false, "")
+}
+
+// answerOf returns the right answer of the child's current task, if key is that task.
+func answerOf(a *app, userID int64, key string) string {
+	sess := a.games.session(userID)
+	a.games.mu.Lock()
+	defer a.games.mu.Unlock()
+	if sess.current == nil || sess.current.Key != key {
+		return ""
+	}
+	return sess.current.answer
 }
 
 // answerTask records the child's answer (tapped, or spoken and recognised) and returns feedback.
-func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, choice string, spoken bool) {
+func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, choice string, spoken bool, heard string) {
 	req := struct{ Key, Choice string }{key, choice}
 	sess := a.games.session(u.ID)
 	a.games.mu.Lock()
@@ -360,7 +371,7 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 
 	logged := req.Choice
 	if spoken {
-		logged = "🎤 " + logged
+		logged = "🎤 " + logged + " („" + firstRunes(heard, 60) + "“)" // what was heard, for the parents
 	}
 	if err := a.db.recordAnswer(u.ID, *t, logged, correct, reward, time.Now()); err != nil {
 		log.Printf("game: %v", err)
@@ -492,20 +503,21 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	use := &usage{}
 	ctx := withUsage(r.Context(), use)
-	heard, err := a.talk.stt.Transcribe(ctx, audio, hdr.Filename, loc, loc.STTHint+" Mögliche Antworten: "+strings.Join(labels, ", ")+".")
+	heard, err := a.talk.stt.Transcribe(ctx, audio, hdr.Filename, loc, loc.STTHint+loc.GameAnswersHint+strings.Join(labels, ", ")+".")
 	if err := a.db.addUsage(u.ID, dayKey(time.Now()), 0, use); err != nil {
 		log.Printf("usage: %v", err)
 	}
 	if err != nil {
 		log.Printf("game stt: %v", err)
 	}
-	if id, ok := matchSpokenChoice(heard, choices); ok {
-		a.answerTask(w, r, u, key, id, true)
+	// Only a right spoken answer counts. Anything else (unclear, another choice, a repeated word
+	// from the prompt, a sibling in the background) gets the same gentle hint to tap instead.
+	if id, ok := matchSpokenChoice(heard, choices); ok && id == answerOf(a, u.ID, key) {
+		a.answerTask(w, r, u, key, id, true, strings.TrimSpace(heard))
 		return
 	}
-	// Not clear: no judgement, just a gentle hint to tap.
 	writeJSON(w, map[string]any{"understood": false, "heard": strings.TrimSpace(heard),
-		"audio": a.gameSay(r, u, loc.voice(u.Tempo), "Zeig es mir, tipp auf das Bild!").Audio})
+		"audio": a.gameSay(r, u, loc.voice(u.Tempo), loc.GameTapHint).Audio})
 }
 
 // matchSpokenChoice returns the choice the utterance names, if exactly one matches.
@@ -516,13 +528,7 @@ func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
 	}
 	found := ""
 	for _, c := range choices {
-		// The label, the id, "drei" for "drei Uhr", and the number word for a digit ("3" -> "drei").
-		names := []string{c.Label, c.ID, strings.TrimSuffix(c.Label, " Uhr")}
-		for i, w := range numberWords {
-			if c.Label == strconv.Itoa(i) {
-				names = append(names, w)
-			}
-		}
+		names := spokenForms(c)
 		for _, n := range names {
 			if n != "" && saysWord(heard, n) {
 				if found != "" && found != c.ID {
@@ -533,4 +539,29 @@ func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
 		}
 	}
 	return found, found != ""
+}
+
+// spokenForms are the ways a child (as transcribed) may say a choice: the label, the id, digits for
+// number words ("halb 4", "3 Uhr"), the hour without "Uhr" ("drei" for "drei Uhr", but not "ein",
+// which is in many sentences), and "ein"/"eine" for one thing when counting.
+func spokenForms(c gameChoice) []string {
+	forms := []string{c.Label, c.ID}
+	if strings.HasSuffix(c.Label, " Uhr") && c.Label != "ein Uhr" {
+		forms = append(forms, strings.TrimSuffix(c.Label, " Uhr"))
+	}
+	words := strings.Fields(c.Label)
+	for i, w := range words {
+		for n, nw := range numberWords {
+			if strings.EqualFold(w, nw) || (w == "ein" && n == 1) {
+				d := append(append(append([]string{}, words[:i]...), strconv.Itoa(n)), words[i+1:]...)
+				forms = append(forms, strings.Join(d, " "))
+			}
+		}
+	}
+	if c.Label == "1" {
+		forms = append(forms, "eins", "ein", "eine", "einen")
+	} else if n, err := strconv.Atoi(c.Label); err == nil && n >= 0 && n < len(numberWords) {
+		forms = append(forms, numberWords[n])
+	}
+	return forms
 }

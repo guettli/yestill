@@ -25,7 +25,8 @@
   .gchoice.dim { opacity: .45; }
   .gchoices.locked .gchoice { pointer-events: none; }
   .say { font-size: 1.4rem; padding: 12px 26px; border-radius: 20px; }
-  .say.listening { background: var(--listen); color: #fff; border-color: var(--listen); }
+  .say.listening { background: var(--listen); color: #fff; border-color: var(--listen); animation: pulse 1.2s infinite; }
+  .gchoices.locked ~ .say:not(.listening) { opacity: .5; }
   .count-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .count-item { font-size: min(14vw, 64px); background: none; border: 3px solid transparent; border-radius: 16px; padding: 2px 8px; }
   .count-item.counted { border-color: var(--accent); }
@@ -234,59 +235,77 @@ async function choose(id, btn) {
 }
 
 // ---- answering by speaking: optional, the pictures always stay tappable
-let rec = null;
+let listening = false, micDenied = false;
 async function sayAnswer() {
   const box = $("choices");
-  if (box.classList.contains("locked") || rec) return;
-  audioCtx();
-  let stream;
+  if (listening || micDenied || box.classList.contains("locked")) return;
+  listening = true;                 // set before any await: no double recordings
+  const key = current.key;          // the task this answer belongs to
+  box.classList.add("locked");      // no tapping while listening
+  const btn = $("say");
+  btn.classList.add("listening");
+  btn.textContent = "👂 Ich höre …";
+  let stream = null, src = null, chunks = [], said = false, recorder = null;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-  } catch { $("say").hidden = true; return; }
-  const chunks = [];
-  const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
-  rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  $("say").classList.add("listening");
-  $("say").textContent = "👂 Ich höre …";
-  // Stop after a pause, or at the latest after 8 s.
-  const an = ctx.createAnalyser(); an.fftSize = 1024;
-  const src = ctx.createMediaStreamSource(stream); src.connect(an);
-  const data = new Uint8Array(an.fftSize);
-  let heard = false, quiet = performance.now();
-  const start = performance.now();
-  const stopAt = await new Promise((resolve) => {
-    const tick = () => {
-      an.getByteTimeDomainData(data);
-      let sum = 0; for (const v of data) sum += (v - 128) * (v - 128);
-      const t = performance.now();
-      if (Math.sqrt(sum / data.length) > 8) { heard = true; quiet = t; }
-      if ((heard && t - quiet > 1800) || t - start > 8000 || (!heard && t - start > 6000)) { resolve(heard); return; }
-      requestAnimationFrame(tick);
-    };
-    rec.start();
-    requestAnimationFrame(tick);
-  });
-  const done = new Promise((r) => { rec.onstop = r; });
-  rec.stop();
-  await done;
-  src.disconnect();
-  stream.getTracks().forEach((t) => t.stop());
-  $("say").classList.remove("listening");
-  $("say").textContent = "🎤 Sag es!";
-  const r = rec; rec = null;
-  if (!stopAt) return; // nothing said: no pressure
-  box.classList.add("locked");
+    audioCtx();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch { micDenied = true; btn.hidden = true; return; }
+    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
+    recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const stopped = new Promise((r) => { recorder.onstop = r; });
+    recorder.start();
+    if (ctx.state === "running") {
+      // Stop after a pause (or 8 s); a timer, not animation frames, so it also works in the background.
+      const an = ctx.createAnalyser(); an.fftSize = 1024;
+      src = ctx.createMediaStreamSource(stream); src.connect(an);
+      const data = new Uint8Array(an.fftSize);
+      const start = performance.now();
+      let quiet = start;
+      await new Promise((resolve) => {
+        const iv = setInterval(() => {
+          an.getByteTimeDomainData(data);
+          let sum = 0; for (const v of data) sum += (v - 128) * (v - 128);
+          const t = performance.now();
+          if (Math.sqrt(sum / data.length) > 6) { said = true; quiet = t; }
+          if ((said && t - quiet > 1800) || t - start > 8000 || (!said && t - start > 6000) || document.hidden) {
+            clearInterval(iv); resolve();
+          }
+        }, 50);
+      });
+    } else {
+      // Audio level unavailable (e.g. iOS): record a fixed time.
+      await sleep(4500);
+      said = true;
+    }
+    if (document.hidden) said = false; // left the page: discard
+    recorder.stop();
+    await stopped;
+  } catch (e) {
+    console.error(e);
+    said = false;
+  } finally {
+    if (src) src.disconnect();
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    btn.classList.remove("listening");
+    btn.textContent = "🎤 Sag es!";
+    listening = false;
+  }
+  if (!said || !current || current.key !== key) { box.classList.remove("locked"); return; } // nothing said: no pressure
+  btn.textContent = "💭 …";
   const fd = new FormData();
-  fd.append("key", current.key);
-  const type = r.mimeType || "audio/webm";
+  fd.append("key", key);
+  const type = recorder.mimeType || "audio/webm";
   fd.append("audio", new Blob(chunks, { type }), "say." + (type.includes("mp4") ? "mp4" : "webm"));
-  let res;
+  let res = null;
   try {
     const resp = await fetch("/api/game/spoken", { method: "POST", body: fd });
     if (resp.status === 409) { next(false); return; }
-    res = await resp.json();
-  } catch { box.classList.remove("locked"); return; }
+    if (resp.ok) res = await resp.json();
+  } catch {}
+  btn.textContent = "🎤 Sag es!";
+  if (!res || current.key !== key) { box.classList.remove("locked"); return; }
   if (res.understood === false) {
     $("heard").textContent = res.heard ? "„" + res.heard + "“" : "";
     await play(res.audio);
