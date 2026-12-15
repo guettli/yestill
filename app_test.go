@@ -36,7 +36,7 @@ func testApp(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &app{cfg: cfg, db: db, wa: wa, ceremonies: newCeremonyStore(), talk: talk, backoff: newSummaryBackoff(), sayLimit: newRateLimiter(30, time.Minute), games: newGamer()}
+	return &app{cfg: cfg, db: db, wa: wa, ceremonies: newCeremonyStore(), talk: talk, backoff: newSummaryBackoff(), sayLimit: newRateLimiter(30, time.Minute), games: newGamer(), feedbackLimit: newRateLimiter(20, time.Hour)}
 }
 
 // newUser creates a user directly in the store and returns a session cookie for it.
@@ -1289,5 +1289,19 @@ func TestFeedback(t *testing.T) {
 	}
 	if rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback", nil), kidCookie); rec.Code != http.StatusForbidden {
 		t.Fatalf("children cannot read feedback: %d", rec.Code)
+	}
+	// Unapproved accounts cannot use the paid dictation.
+	if rec := send(kidCookie, map[string]string{"page": "/x"}, true); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unapproved dictation: %d %s", rec.Code, rec.Body)
+	}
+	// Export: fences cannot be broken, redaction drops what the child said.
+	send(adminCookie, map[string]string{"text": "x", "page": "/talk.html\n# evil", "context": "{\"screen\":{\"last\":[\"Kind: geheim ```\"]}}"}, false)
+	md = do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback?format=md", nil), adminCookie).Body.String()
+	if !strings.Contains(md, "````json") || strings.Contains(md, "\n# evil") {
+		t.Fatalf("export not safe: %s", md)
+	}
+	md = do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/feedback?format=md&redact=1", nil), adminCookie).Body.String()
+	if strings.Contains(md, "geheim") || strings.Contains(md, "papa") {
+		t.Fatalf("redacted export: %s", md)
 	}
 }

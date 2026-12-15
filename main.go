@@ -83,6 +83,8 @@ type app struct {
 	backoff    *summaryBackoff
 	sayLimit   *rateLimiter
 	games      *gamer
+	// feedbackLimit keeps one account from flooding the feedback (and paid dictation).
+	feedbackLimit *rateLimiter
 }
 
 // appLocation is the time zone of the families using the app (TZ, default Europe/Berlin).
@@ -121,14 +123,15 @@ func main() {
 	}
 
 	a := &app{
-		cfg:        cfg,
-		db:         db,
-		wa:         wa,
-		ceremonies: newCeremonyStore(),
-		talk:       talk,
-		backoff:    newSummaryBackoff(),
-		sayLimit:   newRateLimiter(30, time.Minute),
-		games:      newGamer(),
+		cfg:           cfg,
+		db:            db,
+		wa:            wa,
+		ceremonies:    newCeremonyStore(),
+		talk:          talk,
+		backoff:       newSummaryBackoff(),
+		sayLimit:      newRateLimiter(30, time.Minute),
+		games:         newGamer(),
+		feedbackLimit: newRateLimiter(20, time.Hour),
 	}
 
 	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)

@@ -653,6 +653,12 @@ mic.onclick = () => {
 };
 $("replay").onclick = replayLast;
 
+// The feedback dialog pauses listening and speaking (so a parent's dictation never becomes a turn).
+window.feedbackOpened = () => {
+  if (state === "listening" || state === "starting") { heardSpeech = false; stopListening(); }
+  if (state === "speaking") interruptPlayback();
+};
+
 // What the feedback button sends along: what was on screen.
 window.feedbackContext = () => ({
   state,
