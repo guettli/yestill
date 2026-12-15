@@ -516,8 +516,9 @@ func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
 	}
 	found := ""
 	for _, c := range choices {
-		names := []string{c.Label, c.ID, strings.TrimSuffix(c.Label, " Uhr")} // "drei" for "drei Uhr"
-		for i, w := range numberWords { // "3" <-> "drei"
+		// The label, the id, "drei" for "drei Uhr", and the number word for a digit ("3" -> "drei").
+		names := []string{c.Label, c.ID, strings.TrimSuffix(c.Label, " Uhr")}
+		for i, w := range numberWords {
 			if c.Label == strconv.Itoa(i) {
 				names = append(names, w)
 			}
