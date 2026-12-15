@@ -162,6 +162,10 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(tillCard.locator(".transcript .bubble.user")).toHaveText(["Ich hab einen Dall.", "Der Hund heißt Bello.", "Ich war im Schwimmbad."]);
   await expect(tillCard.locator(".transcript .bubble.tap")).toHaveText(["👋 Hallo", "Hunde", "👋 Tschüss"]);
 
+  // Usage and speed per day.
+  await tillCard.locator("[data-act=usage]").click();
+  await expect(tillCard.locator(".usage table tr")).toHaveCount(2);
+
   // The report for parents and the speech therapist.
   const report = await adminCtx.newPage();
   await report.goto("/report.html?user=2");

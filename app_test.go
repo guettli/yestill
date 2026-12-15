@@ -1156,3 +1156,23 @@ func TestSaysWord(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageAndTimingsAreRecorded(t *testing.T) {
+	a := testApp(t)
+	_, adminCookie := newUser(t, a, "papa")
+	kid, c := newUser(t, a, "kid")
+	_ = a.db.updateUser(kid.ID, userUpdate{Approved: ptr(true)})
+	do(t, a.routes(), turnRequest(t, []byte("x")), c)
+	days, err := a.db.usageDays(kid.ID, 7)
+	if err != nil || len(days) != 1 || days[0].Turns != 1 || days[0].STTCalls != 1 || days[0].TTSChars == 0 {
+		t.Fatalf("usage: %+v %v", days, err)
+	}
+	lines, _ := a.db.transcript(kid.ID, 5)
+	if lines[1].Role != "assistant" || lines[1].LatencyMS <= 0 || lines[1].TokenMS <= 0 {
+		t.Fatalf("timings: %+v", lines[1])
+	}
+	rec := do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/admin/users/2/usage", nil), adminCookie)
+	if !strings.Contains(rec.Body.String(), `"turns":1`) {
+		t.Fatalf("admin usage: %s", rec.Body)
+	}
+}

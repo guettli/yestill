@@ -156,6 +156,13 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	defer cancel()
 	finish := a.talk.beginTurn(u.ID, cancel)
 	defer finish()
+	use := &usage{}
+	ctx = withUsage(ctx, use)
+	defer func() {
+		if err := a.db.addUsage(u.ID, dayKey(time.Now()), 1, use); err != nil {
+			log.Printf("usage: %v", err)
+		}
+	}()
 
 	// A resent turn (the answer to the first try got lost) replaces the earlier one.
 	turnID := firstRunes(r.FormValue("turn_id"), 64)
@@ -192,11 +199,14 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 
 	started := time.Now()
+	var tm timings
 	days := a.recentDayNotes(u.ID, time.Now())
 	userText, role, modelText := in.shown, "tap", in.model
 	if in.audio != nil {
 		role = "user"
+		sttStart := time.Now()
 		userText, err = a.talk.transcribe(ctx, u, loc, in.audio, in.filename, days)
+		tm.STT = time.Since(sttStart)
 		if err != nil {
 			log.Printf("stt: %v", err)
 			send(turnEvent{Type: "error", Text: loc.ErrSTT})
@@ -268,7 +278,6 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 		// Part of the answer was already spoken: keep it so the next turn has the right context.
 	}
-	log.Printf("turn user=%d words=%d first-audio=%s", u.ID, len(strings.Fields(userText)), firstAudio.Round(time.Millisecond))
 	stored := answer
 	if err != nil {
 		stored += " (unterbrochen)" // for the admin: the child may not have heard all of it
@@ -276,7 +285,14 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if res.Picture != nil {
 		stored = res.Picture.Emoji + " " + stored
 	}
-	if err := a.db.addTranscript(u.ID, "assistant", stored, firstAudio); err != nil {
+	tm.FirstAudio = firstAudio
+	if !res.FirstText.IsZero() {
+		tm.FirstToken = res.FirstText.Sub(started)
+	}
+	log.Printf("turn user=%d stt=%s first-token=%s first-audio=%s tokens in=%d cached=%d out=%d",
+		u.ID, tm.STT.Round(time.Millisecond), tm.FirstToken.Round(time.Millisecond), tm.FirstAudio.Round(time.Millisecond),
+		use.InputTokens, use.CacheRead, use.OutputTokens)
+	if err := a.db.addAnswer(u.ID, stored, tm); err != nil {
 		log.Printf("transcript: %v", err)
 	}
 	if res.Unclear && role == "user" {
@@ -368,11 +384,12 @@ func childContext(loc *locale, u *user, mlu float64, mems []memory, today time.T
 }
 
 type replyResult struct {
-	Spoken   string   // the text that was (or is being) spoken, without picture marker
-	Picture  *picture // nil if the model sent none
-	Fallback bool     // the answer was replaced by the friendly fallback
-	Choices  []picture
-	Unclear  bool // the model said it did not understand the child
+	Spoken    string   // the text that was (or is being) spoken, without picture marker
+	Picture   *picture // nil if the model sent none
+	Fallback  bool     // the answer was replaced by the friendly fallback
+	Choices   []picture
+	Unclear   bool      // the model said it did not understand the child
+	FirstText time.Time // when the model's first text arrived
 }
 
 // reply streams the chat answer, cuts it into sentences and synthesizes them concurrently while
@@ -455,7 +472,12 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice,
 			pending.WriteString(rest)
 		}
 	}
-	full, refused, err := t.chat.Chat(ctx, req, func(text string) { split(filter.feed(text)) })
+	full, refused, err := t.chat.Chat(ctx, req, func(text string) {
+		if res.FirstText.IsZero() {
+			res.FirstText = time.Now()
+		}
+		split(filter.feed(text))
+	})
 	split(filter.flush())
 	if err == nil && (refused || len(spoken) == 0 && stripMarkers(pending.String()) == "") {
 		// A refused or empty answer must never end up in the history (an empty assistant turn
