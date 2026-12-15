@@ -338,3 +338,49 @@ func TestSpokenWrongAnswerIsNotCounted(t *testing.T) {
 		t.Fatalf("nothing may be recorded: %+v", cards)
 	}
 }
+
+func TestThirdBatchReadsWell(t *testing.T) {
+	now := time.Now()
+	for key, want := range map[string][2]string{
+		"gefuehle:1:traurig":        {"Wer ist traurig?", "Dieses Kind ist traurig."},
+		"gefuehle:2:traurig":        {"Lea hat ihr Eis fallen lassen. Wie fühlt sich Lea?", "Lea ist traurig."},
+		"gefuehle:2:Angst":          {"Plötzlich macht es neben Ben ganz laut BUMM! Wie fühlt sich Ben?", "Ben hat Angst."},
+		"gefuehle:2:überrascht":     {"Lea macht die Tür auf. Da steht Oma! Wie fühlt sich Lea?", "Lea ist überrascht."},
+		"tiere:1:Kuh":               {"Wer macht Muh?", "Die Kuh macht Muh."},
+		"tiere:1:Schaf":             {"Wer macht Mäh?", "Das Schaf macht Mäh."},
+		"zusammen:1:essen:Apfel":    {"Was kann man essen?", "Einen Apfel kann man essen."},
+		"zusammen:1:essen:Käse":     {"Was kann man essen?", "Käse kann man essen."},
+		"zusammen:1:anziehen:Jacke": {"Was kann man anziehen?", "Eine Jacke kann man anziehen."},
+		"zusammen:1:anziehen:Socke": {"Was kann man anziehen?", "Socken kann man anziehen."},
+		"zusammen:1:tier:Pferd":     {"Was ist ein Tier?", "Ein Pferd ist ein Tier."},
+		"zusammen:1:fahren:Bus":     {"Womit kann man fahren?", "Mit dem Bus kann man fahren."},
+		"zusammen:1:fahren:Fahrrad": {"Womit kann man fahren?", "Mit dem Fahrrad kann man fahren."},
+	} {
+		task, ok := buildTask(key, now)
+		if !ok || task.Prompt != want[0] || task.said != want[1] {
+			t.Errorf("%s: %q / %q", key, task.Prompt, task.said)
+		}
+	}
+}
+
+// Every feeling task must have exactly one fair answer.
+func TestFeelingsAreUnambiguous(t *testing.T) {
+	for _, f := range feelings {
+		if !strings.Contains(f.Situation, f.Name) {
+			t.Errorf("%s: %q is not in the situation", f.Word, f.Name)
+		}
+		for level := f.Level; level <= 2; level++ {
+			for range 30 {
+				task, _ := buildTask(cardKey("gefuehle", level, f.Word), time.Now())
+				for _, c := range task.Choices {
+					if c.ID != f.Word && contains(f.Not, c.ID) {
+						t.Fatalf("%s level %d: %q would also be fair", f.Word, level, c.ID)
+					}
+					if level == 1 && (c.ID == "Angst" || c.ID == "überrascht") {
+						t.Fatalf("level 1 must not show %q", c.ID)
+					}
+				}
+			}
+		}
+	}
+}

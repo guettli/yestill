@@ -30,6 +30,34 @@ Live: <https://yestill.relaxandplay.de/> (Deployment über
   der Bildschirm „Heute:“ mit den Bildern des Gesprächs (antippen = Wort hören).
 - **Elternmenü** nur per langem Druck auf ⚙︎ (damit sich das Kind nicht abmeldet).
 
+## Spiele (🎲 auf dem Startbildschirm)
+
+Kurze Aufgaben mit Bildern zum Antippen oder Sagen („🎤 Sag es!“), in Runden zu acht:
+
+| Bereich | Beispiel |
+|---|---|
+| 👂 Zuhören | „Zeig mir den Apfel.“ / „Zeig mir die Farbe Rot.“ |
+| 📅 Wochentage | „Heute ist Montag. Welcher Tag ist morgen?“ |
+| 🕐 Uhr | Analoguhr lesen: volle Stunde, halb, Viertel nach |
+| 📍 Wo ist …? | Szenen mit in/auf, unter/neben, vor/hinter |
+| 🔢 Zählen | Dinge antippen und mitzählen, Antwort als Zahl mit Punkten |
+| ↔️ Gegenteile | „Der Elefant ist groß. Die Maus ist …“ |
+| 📖 Geschichten | Zwei Sätze, dann eine Frage (verstehendes Zuhören) |
+| 😄 Gefühle | „Wer ist traurig?“, dann Situationen: „Lea hat ihr Eis fallen lassen. Wie fühlt sich Lea?“ |
+| 🐄 Tiergeräusche | „Wer macht Muh?“ |
+| 🧺 Was passt? | „Was kann man essen?“ |
+
+- **Wiederholung wie bei Anki:** Jede Aufgabe hat pro Kind eine Lernbox. Gelöst → kommt viel
+  später wieder (1, 3, 7, 21, 60, 180 Tage). Nicht gelöst → bald wieder. Neue Stufen öffnen
+  sich, wenn die leichtere sicher sitzt.
+- **Immer positiv:** Nach einem Fehler zeigt und sagt die App die richtige Antwort, das Kind
+  tippt sie selbst an und bekommt Lob (fehlerfreies Lernen). Danach kommt eine Aufgabe, die
+  es sicher kann. Nach drei Fehlern hintereinander endet die Runde freundlich.
+- **Sprechen zählt doppelt:** Eine richtig gesagte Antwort bekommt „Super gesagt!“. Eine
+  unklare oder andere gesagte Antwort wird nicht gewertet („Tipp auf das Bild!“).
+- Neue Aufgaben starten mit zwei Bildern, bekannte mit drei.
+- Im Admin-Bereich zeigt **Spiele** pro Bereich Stufe, gesehene und sicher gelöste Aufgaben.
+
 ## Was die Eltern (Admins) einstellen
 
 Unter `/admin.html` pro Kind:
