@@ -198,7 +198,8 @@ func TestConversationHistoryIsBounded(t *testing.T) {
 	for i := 0; i < a.cfg.ConversationMaxTurns+5; i++ {
 		a.talk.remember(1, chatTurn{User: "u", Assistant: "a"})
 	}
-	if got := len(a.talk.history(1)); got != a.cfg.ConversationMaxTurns {
+	// Trimmed in chunks: never above the limit, never below two thirds of it.
+	if got := len(a.talk.history(1)); got > a.cfg.ConversationMaxTurns || got < a.cfg.ConversationMaxTurns*2/3 {
 		t.Fatalf("history len %d", got)
 	}
 	a.talk.forget(1)
