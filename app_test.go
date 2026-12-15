@@ -1207,3 +1207,42 @@ func TestLeadingAlertMarker(t *testing.T) {
 		t.Fatalf("alert=%v pic=%v out=%q", f.alert, f.pic, out)
 	}
 }
+
+func TestSetupEndpoints(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "papa")
+	h := a.routes()
+	rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/admin/selftest", nil), c)
+	var st struct {
+		Steps []selftestStep `json:"steps"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil || len(st.Steps) != 3 {
+		t.Fatalf("selftest: %s", rec.Body)
+	}
+	for _, s := range st.Steps {
+		if !s.OK {
+			t.Fatalf("fake AI step failed: %+v", s)
+		}
+	}
+	if rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/voice-preview?tempo=langsam", nil), c); !strings.Contains(rec.Body.String(), `"audio"`) {
+		t.Fatalf("preview: %d", rec.Code)
+	}
+	if rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/voice-preview?tempo=rasend", nil), c); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad tempo: %d", rec.Code)
+	}
+	req := turnRequest(t, []byte("x"))
+	req.URL.Path = "/api/admin/stt-test"
+	if rec := do(t, h, req, c); !strings.Contains(rec.Body.String(), `"text"`) {
+		t.Fatalf("stt test: %s", rec.Body)
+	}
+	// Without keys the self-test says what is missing.
+	a.talk = newTalker(a.cfg, unconfiguredAI{}, unconfiguredAI{}, unconfiguredAI{})
+	rec = do(t, h, httptest.NewRequest(http.MethodPost, "/api/admin/selftest", nil), c)
+	if !strings.Contains(rec.Body.String(), "API-Schlüssel fehlen") || !strings.Contains(rec.Body.String(), "übersprungen") {
+		t.Fatalf("missing keys: %s", rec.Body)
+	}
+	_, kid := newUser(t, a, "kid")
+	if rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/admin/selftest", nil), kid); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin: %d", rec.Code)
+	}
+}
