@@ -123,6 +123,18 @@ Die E2E-Tests starten den Server mit `FAKE_AI=1` und nutzen einen virtuellen
 Passkey-Authenticator und Chromes Fake-Mikrofon. CI führt beides für jeden PR aus; ein Merge
 auf `main` baut das Image `ghcr.io/guettli/yestill:v<Datum>`, Renovate in gitops rollt es aus.
 
+### Prompt prüfen (vor dem ersten echten Einsatz und nach jeder Prompt-Änderung)
+
+```bash
+ANTHROPIC_API_KEY=… go run . -eval
+```
+
+Schickt gut 20 typische Kinder-Äußerungen (kurz, falsch ausgesprochen, unklar, traurig,
+alarmierend, Prompt-Injection, Themenkarte, Tschüss …) je dreimal an das echte Modell und prüft
+die Regeln: Bild-Marker, höchstens zwei Sätze und 25 Wörter, höchstens eine Frage, nie
+„falsch“, richtiges Wort vorsprechen („Dall“ → „Ball“), Eltern-Hinweis genau dann, wenn er
+gebraucht wird. Die Antworten im Wortlaut landen in `eval-<Zeit>.txt`. Kostet ein paar Cent.
+
 ### Sprachen
 
 Alles Sprachabhängige (Prompts, Themenkarten, Stimme, Meldungen) steckt in `lang.go`
