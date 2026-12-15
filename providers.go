@@ -236,6 +236,9 @@ func (f *fakeAI) Transcribe(ctx context.Context, audio []byte, filename string, 
 	if len(audio) == 0 {
 		return "", nil
 	}
+	if strings.HasPrefix(filename, "selftest") {
+		return "Hallo, ich bin dein Sprechfreund.", nil // the self-test hears its own voice
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t := f.transcripts[f.n%len(f.transcripts)]
