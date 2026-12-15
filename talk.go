@@ -277,6 +277,13 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		}
 		send(ev)
 	})
+	if res.Alert && !in.goodbye {
+		// Record a safety flag no matter what happens to the answer.
+		log.Printf("turn user=%d: the parents should know about this", u.ID)
+		if err := a.db.markLastChildLineAlert(u.ID); err != nil {
+			log.Printf("transcript: %v", err)
+		}
+	}
 	answer := res.Spoken
 	if err != nil {
 		log.Printf("reply: %v", err)
@@ -289,6 +296,9 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	stored := answer
 	if err != nil {
 		stored += " (unterbrochen)" // for the admin: the child may not have heard all of it
+	}
+	if res.Capped {
+		stored += " (gekürzt)"
 	}
 	if res.Picture != nil {
 		stored = res.Picture.Emoji + " " + stored
@@ -305,12 +315,6 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	if res.Unclear && role == "user" {
 		if err := a.db.markLastUtteranceUnclear(u.ID); err != nil {
-			log.Printf("transcript: %v", err)
-		}
-	}
-	if res.Alert {
-		log.Printf("turn user=%d: the parents should know about this", u.ID)
-		if err := a.db.markLastChildLineAlert(u.ID); err != nil {
 			log.Printf("transcript: %v", err)
 		}
 	}
@@ -478,7 +482,12 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice,
 		slots <- slot
 		go func() { slot <- t.sayEvent(ctx, voice, sentence) }()
 		words += len(strings.Fields(sentence))
-		if len(spoken) >= maxSpokenSentences || words >= maxSpokenWords {
+		// An answer for the parents' attention may be longer: the advice must not be cut off.
+		limitS, limitW := maxSpokenSentences, maxSpokenWords
+		if res.Alert {
+			limitS, limitW = 5, 80
+		}
+		if len(spoken) >= limitS || words >= limitW {
 			res.Capped = true
 			stopChat()
 		}

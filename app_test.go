@@ -1179,21 +1179,24 @@ func TestUsageAndTimingsAreRecorded(t *testing.T) {
 }
 
 func TestAnswerIsCappedAndAlertFlagged(t *testing.T) {
-	a := testApp(t)
-	f := newFakeAI()
-	long := "[[eltern]] [[🩹|Pflaster]] Oh, das tut weh. Sag es gleich Mama. Ich bin bei dir. Das ist ein vierter Satz. Und ein fünfter."
-	a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: long})
-	u, c := newUser(t, a, "kid")
-	body := do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String()
-	if strings.Contains(body, "vierter") || strings.Contains(body, "eltern") {
-		t.Fatalf("not capped or marker leaked: %s", body)
+	run := func(answer string) (string, []transcriptLine) {
+		a := testApp(t)
+		f := newFakeAI()
+		a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: answer})
+		u, c := newUser(t, a, "kid")
+		body := do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String()
+		lines, _ := a.db.transcript(u.ID, 5)
+		return body, lines
 	}
-	lines, _ := a.db.transcript(u.ID, 5)
-	if !lines[0].Alert {
-		t.Fatalf("child line not flagged: %+v", lines)
+	// A rambling answer is cut after three sentences.
+	body, lines := run("[[⚽|Ball]] Eins. Zwei. Drei. Vier. Fünf.")
+	if strings.Contains(body, "Vier") || !strings.HasSuffix(lines[1].Text, "(gekürzt)") {
+		t.Fatalf("not capped: %s %+v", body, lines)
 	}
-	if n, _ := a.db.recentAlerts(u.ID, time.Now().Add(-time.Hour)); n != 1 {
-		t.Fatalf("alerts: %d", n)
+	// An answer for the parents' attention may be longer, and the child line is flagged.
+	body, lines = run("[[ Eltern ]] [[🩹|Pflaster]] Oh, das tut weh. Ich bin bei dir. Das ist schlimm. Sag das gleich Mama oder Papa.")
+	if !strings.Contains(body, "Sag das gleich Mama oder Papa.") || strings.Contains(strings.ToLower(body), "eltern") || !lines[0].Alert {
+		t.Fatalf("alert answer: %s %+v", body, lines)
 	}
 }
 

@@ -36,11 +36,11 @@ func parseMarker(s string) *picture {
 }
 
 // unclearRe is the marker the model adds when it did not understand the child.
-var unclearRe = regexp.MustCompile(`\[\[unklar\]\]`)
+var unclearRe = regexp.MustCompile(`(?i)\[\[\s*unklar\s*\]\]`)
 
 // alertRe is the marker the model adds when the parents should know about something the child
 // said (pain, fear, someone hurting it, wanting to go home).
-var alertRe = regexp.MustCompile(`\[\[eltern\]\]`)
+var alertRe = regexp.MustCompile(`(?i)\[\[\s*eltern\s*\]\]`)
 
 // stripMarkers removes any picture, choice and unclear markers (also misplaced ones) so they are never spoken.
 func stripMarkers(s string) string {
@@ -69,13 +69,13 @@ func (f *markerFilter) feed(text string) string {
 		return ""
 	}
 	for _, flag := range []struct {
-		marker string
-		set    *bool
-	}{{"[[unklar]]", &f.unclear}, {"[[eltern]]", &f.alert}} {
-		if strings.HasPrefix(head, flag.marker) {
+		re  *regexp.Regexp
+		set *bool
+	}{{unclearRe, &f.unclear}, {alertRe, &f.alert}} {
+		if loc := flag.re.FindStringIndex(head); loc != nil && loc[0] == 0 {
 			// Not a picture marker: note it, drop it and keep looking for the picture marker.
 			*flag.set = true
-			rest := strings.TrimPrefix(head, flag.marker)
+			rest := head[loc[1]:]
 			f.buf.Reset()
 			return f.feed(rest)
 		}
