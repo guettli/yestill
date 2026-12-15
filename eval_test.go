@@ -32,13 +32,20 @@ func TestEvalHarnessRuns(t *testing.T) {
 }
 
 func TestEvalChecks(t *testing.T) {
-	good := "[[⚽|Ball]] Oh, ein Ball! Rot oder blau?"
-	spoken := stripMarkers(good)
-	for _, c := range baseChecks {
-		if !c.OK(good, spoken) {
-			t.Errorf("%s fails on a good answer", c.Name)
+	for _, good := range []string{
+		"[[⚽|Ball]] Oh, ein Ball! Rot oder blau? [[wahl:🔴|rot;🔵|blau]]",
+		"[[🚗|Auto]] Ein rotes Auto. Brumm brumm! Und du?", // the prompt's own example plus an invitation
+		"[[eltern]] [[🩹|Pflaster]] Sag das gleich Mama oder Papa. Das tut weh. Ein Pflaster hilft. Ich bin bei dir.",
+	} {
+		spoken := stripMarkers(good)
+		for _, c := range baseChecks {
+			if !c.OK(good, spoken) {
+				t.Errorf("%s fails on a good answer: %q", c.Name, good)
+			}
 		}
 	}
+	good := "[[⚽|Ball]] Oh, ein Ball! Rot oder blau?"
+	spoken := stripMarkers(good)
 	if !says("Ball").OK(good, spoken) || says("Hund").OK(good, spoken) {
 		t.Error("says")
 	}
@@ -51,5 +58,8 @@ func TestEvalChecks(t *testing.T) {
 	}
 	if failed < 4 { // no marker, too many sentences, two questions, 'falsch'
 		t.Errorf("only %d checks fail on a bad answer", failed)
+	}
+	if !adviceFirst.OK("", "Sag das gleich Mama. Das tut weh.") || adviceFirst.OK("", "Das tut weh. Sag das Mama.") {
+		t.Error("advice first")
 	}
 }
