@@ -189,7 +189,7 @@ var germanEndings = []string{"", "e", "en", "er", "es", "n", "s", "ern"}
 
 // foldWord lowercases and folds umlauts and ß, so "Bälle" can match "Ball".
 func foldWord(w string) string {
-	w = strings.ToLower(strings.TrimFunc(w, func(r rune) bool { return !unicode.IsLetter(r) }))
+	w = strings.ToLower(strings.TrimFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }))
 	return strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "ß", "ss").Replace(w)
 }
 
