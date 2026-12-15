@@ -221,9 +221,9 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
 
   // Feedback from any page, with what was on screen.
   await kid.locator("#feedbackBtn").click();
-  await kid.locator(".fb-box textarea").fill("Die Antwort war zu lang.");
+  await kid.locator(".fb-dlg textarea").fill("Die Antwort war zu lang.");
   await kid.locator(".fb-send").click();
-  await expect(kid.locator(".fb-box")).toContainText("Danke!");
+  await expect(kid.locator(".fb-dlg")).toContainText("Danke!");
   await admin.goto("/admin.html");
   await expect(admin.locator("#feedback")).toContainText("Die Antwort war zu lang.");
   await expect(admin.locator("#feedback")).toContainText("/talk.html");
