@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Sprechfreund Spiele</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.json">
+<style>
+  .games { display: flex; flex-direction: column; align-items: center; gap: 18px; padding-top: 8px; }
+  .dots { display: flex; gap: 8px; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--border); }
+  .dot.done { background: var(--accent); }
+  .prompt { font-size: min(7vw, 2rem); font-weight: 700; text-align: center; max-width: 640px; }
+  .big { font-size: min(24vw, 140px); line-height: 1; }
+  .clock { width: min(60vw, 240px); height: min(60vw, 240px); }
+  .gchoices { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
+  .gchoice { min-width: 130px; min-height: 120px; padding: 10px 16px; border-radius: 22px; border: 4px solid var(--border);
+    background: var(--card); color: var(--fg); display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 6px; touch-action: manipulation; transition: transform .15s, border-color .2s, opacity .2s; }
+  .gchoice:active { transform: scale(.96); }
+  .gchoice .e { font-size: min(18vw, 84px); line-height: 1.05; }
+  .gchoice .l { font-size: 1.5rem; font-weight: 700; }
+  .gchoice.right { border-color: var(--accent); box-shadow: 0 0 0 6px rgba(47,158,68,.25); }
+  .gchoice.dim { opacity: .45; }
+  .gchoices.locked .gchoice { pointer-events: none; }
+  .scene { position: relative; width: 140px; height: 140px; overflow: hidden; }
+  .scene span { position: absolute; line-height: 1; }
+  .skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: 100%; max-width: 520px; }
+  .stars { font-size: 3rem; letter-spacing: .1em; text-align: center; }
+  .celebrate { animation: pop .6s ease-out; }
+  @keyframes pop { 0% { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <a href="/talk.html"><button aria-label="Zurück zum Sprechen">🎤 Sprechen</button></a>
+    <div class="dots" id="dots"></div>
+    <button id="again" aria-label="Nochmal hören">🔁</button>
+  </div>
+
+  <section id="pick" class="games">
+    <div class="prompt">Was möchtest du spielen?</div>
+    <div class="skills" id="skills"></div>
+  </section>
+
+  <section id="play" class="games" hidden>
+    <div id="visual"></div>
+    <div class="prompt" id="prompt"></div>
+    <div class="gchoices" id="choices"></div>
+    <div id="star" class="big" hidden>⭐</div>
+  </section>
+
+  <section id="end" class="games" hidden>
+    <div class="prompt">Toll gemacht!</div>
+    <div class="stars" id="stars"></div>
+    <div class="row">
+      <button class="primary" id="more" style="font-size:1.4rem;padding:14px 24px">🎲 Noch eine Runde</button>
+      <a href="/talk.html"><button style="font-size:1.4rem;padding:14px 24px">🎤 Sprechen</button></a>
+    </div>
+  </section>
+  <p id="err" class="error"></p>
+</main>
+<script src="/common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let ctx, current = null, promptAudio = null, skill = "", rightCount = 0;
+
+function audioCtx() {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state !== "running") ctx.resume().catch(() => {});
+  return ctx;
+}
+let currentSource = null;
+async function play(b64) {
+  if (!b64) return;
+  try {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const buf = await audioCtx().decodeAudioData(bytes.buffer);
+    if (currentSource) { try { currentSource.stop(); } catch {} }
+    await new Promise((resolve) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.onended = resolve;
+      // iOS may suspend audio (screen locked): never wait forever.
+      setTimeout(resolve, buf.duration * 1000 + 1500);
+      currentSource = src;
+      src.start();
+    });
+  } catch (e) { console.error(e); }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- pictures
+function clockSVG(h, m) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 200 200");
+  svg.setAttribute("class", "clock");
+  const add = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); svg.appendChild(e); return e; };
+  add("circle", { cx: 100, cy: 100, r: 94, fill: "#fff", stroke: "#2b2b2b", "stroke-width": 6 });
+  for (let i = 1; i <= 12; i++) {
+    const a = (i * 30 - 90) * Math.PI / 180;
+    const t = add("text", { x: 100 + 74 * Math.cos(a), y: 100 + 74 * Math.sin(a) + 7, "text-anchor": "middle", "font-size": 20, "font-weight": 700, fill: "#2b2b2b" });
+    t.textContent = i;
+  }
+  const hand = (deg, len, w, color) => {
+    const a = (deg - 90) * Math.PI / 180;
+    add("line", { x1: 100, y1: 100, x2: 100 + len * Math.cos(a), y2: 100 + len * Math.sin(a), stroke: color, "stroke-width": w, "stroke-linecap": "round" });
+  };
+  hand(((h % 12) + m / 60) * 30, 46, 9, "#2b2b2b");   // short, thick: hours
+  hand(m * 6, 60, 5, "#1c7ed6");                     // long, blue: minutes
+  add("circle", { cx: 100, cy: 100, r: 7, fill: "#2b2b2b" });
+  return svg;
+}
+
+// A small scene for "Wo ist …?": the object placed relative to the reference.
+function sceneEl(s) {
+  const d = document.createElement("div");
+  d.className = "scene";
+  const ref = document.createElement("span"), obj = document.createElement("span");
+  ref.textContent = s.ref; obj.textContent = s.object;
+  const pos = {
+    // [x %, y % (center), size px, z-index]; everything stays inside the 140 px card
+    auf:    { ref: [22, 66, 76, 1], obj: [50, 24, 44, 2] },
+    unter:  { ref: [18, 38, 80, 1], obj: [50, 84, 36, 2] },
+    neben:  { ref: [4, 55, 72, 1], obj: [80, 68, 46, 2] },
+    in:     { ref: [18, 58, 84, 1], obj: [50, 56, 36, 2] },
+    vor:    { ref: [16, 42, 90, 1], obj: [50, 80, 50, 2] },
+    hinter: { ref: [16, 52, 90, 2], obj: [66, 34, 36, 1] },
+  }[s.rel];
+  for (const [el, [x, y, size, z]] of [[ref, pos.ref], [obj, pos.obj]]) {
+    el.style.left = x + "%"; el.style.top = y + "%"; el.style.fontSize = size + "px"; el.style.zIndex = z;
+    el.style.transform = "translate(-" + (el === obj ? 50 : 0) + "%, -50%)";
+  }
+  d.append(ref, obj);
+  return d;
+}
+
+// ---- flow
+function dots(count, of) {
+  const d = $("dots");
+  d.innerHTML = "";
+  for (let i = 0; i < of; i++) { const e = document.createElement("span"); e.className = "dot" + (i < count ? " done" : ""); d.appendChild(e); }
+}
+
+async function next(fresh) {
+  let data;
+  try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}skill=${encodeURIComponent(skill)}`); } catch (e) { $("err").textContent = e.message; return; }
+  if (data.done) { finish(); return; }
+  current = data.task;
+  promptAudio = data.audio;
+  dots(data.count, data.of);
+  $("pick").hidden = true; $("end").hidden = true; $("play").hidden = false;
+  const v = $("visual");
+  v.innerHTML = "";
+  if (current.clock) v.appendChild(clockSVG(current.clock.hour, current.clock.minute));
+  else if (current.big) { const b = document.createElement("div"); b.className = "big"; b.textContent = current.big; v.appendChild(b); }
+  $("prompt").textContent = current.prompt;
+  const box = $("choices");
+  box.innerHTML = "";
+  box.classList.add("locked"); // first listen, then choose
+  for (const c of current.choices) {
+    const b = document.createElement("button");
+    b.className = "gchoice";
+    b.dataset.id = c.id;
+    if (c.scene) b.appendChild(sceneEl(c.scene));
+    if (c.emoji) { const e = document.createElement("span"); e.className = "e"; e.textContent = c.emoji; b.appendChild(e); }
+    if (!c.scene) { const l = document.createElement("span"); l.className = "l"; l.textContent = c.label; b.appendChild(l); }
+    b.onclick = () => choose(c.id, b);
+    box.appendChild(b);
+  }
+  await play(promptAudio);
+  box.classList.remove("locked");
+}
+
+async function choose(id, btn) {
+  const box = $("choices");
+  if (box.classList.contains("locked")) return;
+  box.classList.add("locked");
+  let res;
+  try {
+    res = await api("/api/game/answer", { key: current.key, choice: id });
+  } catch (e) {
+    // e.g. the server was restarted and forgot the task: just go on with a new one.
+    next(false);
+    return;
+  }
+  for (const b of box.children) {
+    if (b.dataset.id === res.answer) b.classList.add("right");
+    else b.classList.add("dim");
+  }
+  if (res.correct) {
+    rightCount++;
+    celebrate();
+    for (const c of res.clips) await play(c);
+    await sleep(600);
+    $("star").hidden = true;
+    next(false);
+    return;
+  }
+  // Errorless: show and say the right answer, then the child taps it and ends with a success.
+  for (const c of res.clips) await play(c);
+  const right = [...box.children].find((b) => b.dataset.id === res.answer);
+  await new Promise((resolve) => {
+    for (const b of box.children) b.onclick = null;
+    right.onclick = resolve;
+    box.classList.remove("locked");
+    for (const b of box.children) if (b !== right) b.style.pointerEvents = "none";
+  });
+  box.classList.add("locked");
+  celebrate();
+  await play(res.after);
+  await sleep(500);
+  $("star").hidden = true;
+  next(false);
+}
+
+function celebrate() {
+  const s = $("star");
+  s.hidden = false; s.classList.remove("celebrate"); void s.offsetWidth; s.classList.add("celebrate");
+}
+
+function finish() {
+  $("play").hidden = true; $("pick").hidden = true; $("end").hidden = false;
+  $("stars").textContent = "⭐".repeat(Math.max(1, rightCount)); // only what went well
+  dots(0, 0);
+}
+
+$("again").onclick = () => { audioCtx(); if (current && !$("play").hidden) play(promptAudio); };
+$("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
+
+(async () => {
+  try {
+    const me = await api("/api/me");
+    if (!me.approved) { location.href = "/"; return; }
+  } catch { location.href = "/"; return; }
+  const skills = await api("/api/game/skills").catch(() => []);
+  const box = $("skills");
+  const all = [{ id: "", emoji: "🎲", label: "Alles gemischt" }, ...skills];
+  for (const s of all) {
+    const b = document.createElement("button");
+    b.className = "topic";
+    b.innerHTML = `<span class="topic-emoji"></span><span class="topic-label"></span>`;
+    b.querySelector(".topic-emoji").textContent = s.emoji;
+    b.querySelector(".topic-label").textContent = s.label;
+    b.onclick = () => { audioCtx(); skill = s.id; rightCount = 0; next(true); };
+    box.appendChild(b);
+  }
+})();
+</script>
+</body>
+</html>

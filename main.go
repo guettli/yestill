@@ -82,6 +82,7 @@ type app struct {
 	talk       *talker
 	backoff    *summaryBackoff
 	sayLimit   *rateLimiter
+	games      *gamer
 }
 
 // appLocation is the time zone of the families using the app (TZ, default Europe/Berlin).
@@ -120,6 +121,7 @@ func main() {
 		talk:       talk,
 		backoff:    newSummaryBackoff(),
 		sayLimit:   newRateLimiter(30, time.Minute),
+		games:      newGamer(),
 	}
 
 	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)
@@ -182,6 +184,10 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/topics", a.requireApproved(a.topics))
 	mux.HandleFunc("GET /api/cues", a.requireApproved(a.cues))
 	mux.HandleFunc("POST /api/say", a.requireApproved(a.say))
+	mux.HandleFunc("GET /api/game/skills", a.requireApproved(a.gameSkillsList))
+	mux.HandleFunc("GET /api/game/next", a.requireApproved(a.gameNext))
+	mux.HandleFunc("POST /api/game/answer", a.requireApproved(a.gameAnswer))
+	mux.HandleFunc("GET /api/admin/users/{id}/games", a.requireAdmin(a.adminGameProgress))
 
 	mux.HandleFunc("GET /api/admin/users", a.requireAdmin(a.adminUsers))
 	mux.HandleFunc("POST /api/admin/users/{id}", a.requireAdmin(a.adminUpdateUser))

@@ -36,7 +36,7 @@ func testApp(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &app{cfg: cfg, db: db, wa: wa, ceremonies: newCeremonyStore(), talk: talk, backoff: newSummaryBackoff(), sayLimit: newRateLimiter(30, time.Minute)}
+	return &app{cfg: cfg, db: db, wa: wa, ceremonies: newCeremonyStore(), talk: talk, backoff: newSummaryBackoff(), sayLimit: newRateLimiter(30, time.Minute), games: newGamer()}
 }
 
 // newUser creates a user directly in the store and returns a session cookie for it.
