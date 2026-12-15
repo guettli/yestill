@@ -102,7 +102,7 @@ Unter `/admin.html` pro Kind:
 Browser (MediaRecorder, Pausenerkennung)
   └─ POST /api/turn (Audio, Themenkarte oder angetipptes Bild)
        ├─ Speech-to-Text  (OpenAI gpt-4o-transcribe, möglichst wörtlich)
-       ├─ Claude          (Streaming; System-Prompt + Profil, Erinnerungen, Zielwörter, Satzlänge)
+       ├─ OpenAI Chat     (gpt-6.2-sol, Streaming; System-Prompt + Profil, Erinnerungen, Zielwörter, Satzlänge)
        │    └─ [[🐶|Hund]] Bild-Marker und [[wahl:…]] Auswahl-Marker werden herausgefiltert
        ├─ Satzweise Text-to-Speech (OpenAI gpt-4o-mini-tts, parallel, Reihenfolge bleibt)
        └─ NDJSON-Stream: user, picture, say (Audio), choices, done
@@ -133,7 +133,7 @@ auf `main` baut das Image `ghcr.io/guettli/yestill:v<Datum>`, Renovate in gitops
 ### Prompt prüfen (vor dem ersten echten Einsatz und nach jeder Prompt-Änderung)
 
 ```bash
-ANTHROPIC_API_KEY=… go run . -eval
+OPENAI_API_KEY=… go run . -eval
 ```
 
 Schickt knapp 40 typische Kinder-Äußerungen (kurz, falsch ausgesprochen, mehrdeutig, Echolalie,
@@ -142,9 +142,9 @@ Prompt-Injection, Themenkarte, Tschüss …) je dreimal an das echte Modell und 
 die Regeln: Bild-Marker zuerst und sein Wort gesprochen, kurze Sätze, höchstens eine Frage und
 nie zweimal hintereinander, nie „falsch“, richtiges Wort vorsprechen („Dall“ → „Ball“), gültige
 Bildauswahl, Eltern-Hinweis genau dann, wenn er gebraucht wird, mit dem Rat an Mama oder Papa
-zuerst. Die Antworten im Wortlaut landen in `eval-<Zeit>.txt`. Kostet mit Opus etwa einen
-Euro. Geprüft wird die rohe Antwort des Modells; die Kürzung und der Ersatzsatz der App kommen
-danach noch dazu. Mit `CLAUDE_MODEL=claude-sonnet-5-5` lässt sich ein anderes Modell vergleichen.
+zuerst. Die Antworten im Wortlaut landen in `eval-<Zeit>.txt`. Kostet je nach Modell um
+einen Euro. Geprüft wird die rohe Antwort des Modells; die Kürzung und der Ersatzsatz der App kommen
+danach noch dazu. Mit `CHAT_MODEL=…` lässt sich ein anderes Modell vergleichen.
 
 ### Sprachen
 
@@ -156,17 +156,17 @@ Sprache ist ein neuer Eintrag in `locales`.
 
 Siehe `.env.example`. Wichtig:
 
-- `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`; ohne sie startet der Server, aber Gespräche melden einen Fehler
+- `OPENAI_API_KEY` (der einzige Schlüssel: Spracherkennung, Antworten, Sprachausgabe); ohne ihn startet der Server, aber Gespräche melden einen Fehler
 - `ADMIN_SETUP_TOKEN` Code für den ersten (Admin-)Benutzer
 - `RP_ID`, `RP_ORIGIN` müssen zur URL passen (Passkeys)
-- `CLAUDE_MODEL` (Standard `claude-opus-5-5`, Effort `low`)
+- `CHAT_MODEL` (Standard `gpt-6.2-sol`), `REASONING_EFFORT` (Standard `low`, leer = Modellstandard)
 - `TTS_VOICE` (OpenAI-Stimme, z. B. `coral`)
 - `MAX_TURNS_PER_DAY` Kostenbremse pro Kind
 - `TZ` (Standard `Europe/Berlin`), `SUMMARY_IDLE_SECONDS` (Standard 600)
 
 ## Datenschutz
 
-Audio geht an OpenAI (Spracherkennung, Sprachausgabe), Text an Anthropic. Aufnahmen werden
+Audio und Text gehen an OpenAI (Spracherkennung, Antworten, Sprachausgabe). Aufnahmen werden
 nicht gespeichert, nur Transkripte, Zusammenfassungen und Erinnerungen in der lokalen
 SQLite-Datenbank. Für Kinderstimmen (Gesundheitsdaten nach DSGVO Art. 9) Datenaufbewahrung und
 Auftragsverarbeitung bei den Anbietern prüfen.

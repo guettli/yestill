@@ -1238,7 +1238,7 @@ func TestSetupEndpoints(t *testing.T) {
 	// Without keys the self-test says what is missing.
 	a.talk = newTalker(a.cfg, unconfiguredAI{}, unconfiguredAI{}, unconfiguredAI{})
 	rec = do(t, h, httptest.NewRequest(http.MethodPost, "/api/admin/selftest", nil), c)
-	if !strings.Contains(rec.Body.String(), "API-Schlüssel fehlen") || !strings.Contains(rec.Body.String(), "übersprungen") {
+	if !strings.Contains(rec.Body.String(), "API-Schlüssel fehlt (OPENAI_API_KEY)") || !strings.Contains(rec.Body.String(), "übersprungen") {
 		t.Fatalf("missing keys: %s", rec.Body)
 	}
 	_, kid := newUser(t, a, "kid")

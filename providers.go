@@ -15,8 +15,6 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
-
-	"github.com/anthropics/anthropic-sdk-go/v2"
 )
 
 // The three AI building blocks are interfaces so the app can run fully offline with fakes
@@ -136,64 +134,6 @@ func (o *openAIAudio) do(req *http.Request) ([]byte, error) {
 	return data, nil
 }
 
-// ---- Claude
-
-type claudeChat struct {
-	client anthropic.Client
-	model  string
-}
-
-func (c *claudeChat) Chat(ctx context.Context, req chatRequest, onText func(string)) (string, bool, error) {
-	var system []anthropic.TextBlockParam
-	for i, s := range req.System {
-		b := anthropic.TextBlockParam{Text: s}
-		if i == 0 {
-			b.CacheControl = anthropic.NewCacheControlEphemeralParam()
-		}
-		system = append(system, b)
-	}
-	var messages []anthropic.MessageParam
-	for _, t := range req.History {
-		messages = append(messages,
-			anthropic.NewUserMessage(anthropic.NewTextBlock(t.User)),
-			anthropic.NewAssistantMessage(anthropic.NewTextBlock(t.Assistant)),
-		)
-	}
-	messages = append(messages, anthropic.NewUserMessage(anthropic.NewTextBlock(req.User)))
-
-	stream := c.client.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
-		// Cache the growing conversation too (the system prompt has its own breakpoint).
-		CacheControl: anthropic.NewCacheControlEphemeralParam(),
-		Model:        anthropic.Model(c.model),
-		MaxTokens:    1024, // answers are short; the spoken part is capped in reply() as well
-		System:       system,
-		Messages:     messages,
-		OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffortLow},
-	})
-	var full strings.Builder
-	msg := anthropic.Message{}
-	for stream.Next() {
-		ev := stream.Current()
-		_ = msg.Accumulate(ev)
-		delta, ok := ev.AsAny().(anthropic.ContentBlockDeltaEvent)
-		if !ok {
-			continue
-		}
-		td, ok := delta.Delta.AsAny().(anthropic.TextDelta)
-		if !ok {
-			continue
-		}
-		full.WriteString(td.Text)
-		onText(td.Text)
-	}
-	// For an interrupted stream the output count is a lower bound (the final delta never came).
-	usageFrom(ctx).addTokens(msg.Usage.InputTokens, msg.Usage.CacheReadInputTokens, msg.Usage.CacheCreationInputTokens, msg.Usage.OutputTokens)
-	if err := stream.Err(); err != nil {
-		return "", false, err
-	}
-	return full.String(), msg.StopReason == anthropic.StopReasonRefusal, nil
-}
-
 // ---- unconfiguredAI is used when API keys are missing.
 
 type unconfiguredAI struct{}
@@ -306,47 +246,6 @@ func beepWAV(d time.Duration) []byte {
 		w(int16(3000 * math.Sin(2*math.Pi*440*float64(i)/rate)))
 	}
 	return buf.Bytes()
-}
-
-// Summarize asks Claude for a JSON summary (structured output).
-func (c *claudeChat) Summarize(ctx context.Context, system, transcript string) (summary, error) {
-	schema := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"memories":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"parent_note": map[string]any{"type": "string"},
-			"new_words":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-		},
-		"required":             []string{"memories", "parent_note", "new_words"},
-		"additionalProperties": false,
-	}
-	msg, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:     anthropic.Model(c.model),
-		MaxTokens: 4096,
-		System:    []anthropic.TextBlockParam{{Text: system}},
-		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(transcript))},
-		OutputConfig: anthropic.OutputConfigParam{
-			Effort: anthropic.OutputConfigEffortLow,
-			Format: anthropic.JSONOutputFormatParam{Schema: schema},
-		},
-	})
-	if err != nil {
-		return summary{}, err
-	}
-	usageFrom(ctx).addTokens(msg.Usage.InputTokens, msg.Usage.CacheReadInputTokens, msg.Usage.CacheCreationInputTokens, msg.Usage.OutputTokens)
-	if msg.StopReason == anthropic.StopReasonRefusal || msg.StopReason == anthropic.StopReasonMaxTokens {
-		return summary{}, fmt.Errorf("%w: stop reason %s", errSummaryImpossible, msg.StopReason)
-	}
-	for _, b := range msg.Content {
-		if t, ok := b.AsAny().(anthropic.TextBlock); ok {
-			var s summary
-			if err := json.Unmarshal([]byte(t.Text), &s); err != nil {
-				return summary{}, fmt.Errorf("%w: json: %v", errSummaryImpossible, err)
-			}
-			return s, nil
-		}
-	}
-	return summary{}, fmt.Errorf("%w: no text block", errSummaryImpossible)
 }
 
 func (f *fakeAI) Summarize(ctx context.Context, system, transcript string) (summary, error) {

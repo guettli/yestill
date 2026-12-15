@@ -9,15 +9,13 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	"github.com/anthropics/anthropic-sdk-go/v2"
 )
 
 // The prompt evaluation runs typical child utterances against the real model and checks the
 // speech-therapy rules of the system prompt. Run it before the first real use and after every
 // prompt change:
 //
-//	ANTHROPIC_API_KEY=… go run . -eval            (or: yestill -eval)
+//	OPENAI_API_KEY=… go run . -eval            (or: yestill -eval)
 //
 // It costs a few cents. The raw answers are written to eval-<time>.txt for reading.
 
@@ -211,11 +209,11 @@ var evalCases = []evalCase{
 // runEval sends every case `runs` times and prints a pass/fail table.
 func runEval(cfg config, runs int, out io.Writer, dir string) error {
 	// Only the model is needed (no speech services), so build it directly.
-	var chat chatter = &claudeChat{client: anthropic.NewClient(), model: cfg.ClaudeModel}
+	var chat chatter = newOpenAIChat(cfg)
 	if cfg.FakeAI {
 		chat = newFakeAI()
 	}
-	fmt.Fprintf(out, "Modell: %s, %d Fälle × %d\n\n", cfg.ClaudeModel, len(evalCases), runs)
+	fmt.Fprintf(out, "Modell: %s, %d Fälle × %d\n\n", cfg.ChatModel, len(evalCases), runs)
 	loc := localeFor(defaultLang)
 	now := time.Now().In(appLocation)
 	system := append([]string{loc.SystemPrompt}, childContext(loc, evalChild, 2, nil, now, nil)...)

@@ -72,7 +72,7 @@ func (a *app) adminSelftest(w http.ResponseWriter, r *http.Request, u *user) {
 	} else {
 		steps = append(steps, selftestStep{Name: "Spracherkennung (OpenAI)", Detail: "übersprungen (keine Stimme)"})
 	}
-	run("KI (Anthropic, "+a.cfg.ClaudeModel+")", "anthropic", func() (string, error) {
+	run("KI (OpenAI, "+a.cfg.ChatModel+")", "chat", func() (string, error) {
 		var first time.Duration
 		start := time.Now()
 		full, _, err := a.talk.chat.Chat(ctx, chatRequest{
@@ -92,15 +92,15 @@ func (a *app) adminSelftest(w http.ResponseWriter, r *http.Request, u *user) {
 func selftestHint(err error, provider string) string {
 	msg := err.Error()
 	key, model := "OPENAI_API_KEY", "STT_MODEL / TTS_MODEL"
-	if provider == "anthropic" {
-		key, model = "ANTHROPIC_API_KEY", "CLAUDE_MODEL"
+	if provider == "chat" {
+		model = "CHAT_MODEL"
 	}
 	switch {
 	case errors.Is(err, errNotConfigured):
-		return "API-Schlüssel fehlen (ANTHROPIC_API_KEY, OPENAI_API_KEY)."
+		return "API-Schlüssel fehlt (OPENAI_API_KEY)."
 	case errors.Is(err, context.DeadlineExceeded):
 		return "Zeitüberschreitung: Netz oder Anbieter gerade langsam. Später nochmal versuchen."
-	case strings.Contains(msg, "401 Unauthorized"), strings.Contains(msg, "invalid x-api-key"), strings.Contains(msg, "Incorrect API key"):
+	case strings.Contains(msg, "401 Unauthorized"), strings.Contains(msg, "Incorrect API key"):
 		return key + " ungültig: " + firstRunes(msg, 200)
 	case strings.Contains(msg, "429 Too Many Requests"), strings.Contains(msg, "insufficient_quota"):
 		return "Zu viele Anfragen oder kein Guthaben (" + key + "): " + firstRunes(msg, 200)

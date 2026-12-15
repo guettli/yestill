@@ -144,7 +144,7 @@ function card(u) {
   };
   return d;
 }
-// Usage per day; the cost estimate uses list prices of claude-opus-5-5 and is only a rough guide.
+// Usage per day; the cost estimate (if prices for the model are known) is only a rough guide.
 async function showUsage(u, box) {
   let data;
   try { data = await api(`/api/admin/users/${u.id}/usage`); } catch (e) { $("err").textContent = e.message; return; }

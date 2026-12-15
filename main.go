@@ -1,6 +1,6 @@
 // yestill ("Sprechfreund"): a voice conversation partner that helps a child practise speaking.
 //
-// Pipeline per turn: browser records audio -> speech-to-text -> Claude -> text-to-speech -> browser plays.
+// Pipeline per turn: browser records audio -> speech-to-text -> chat model -> text-to-speech (all OpenAI) -> browser plays.
 package main
 
 import (
@@ -8,7 +8,6 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
 	"io/fs"
 	"log"
 	"net/http"
@@ -27,7 +26,8 @@ type config struct {
 	RPID                 string
 	RPOrigin             string
 	DBPath               string
-	ClaudeModel          string
+	ChatModel            string
+	ReasoningEffort      string // "low"; empty: the model default
 	OpenAIKey            string
 	STTModel             string
 	TTSModel             string
@@ -61,7 +61,8 @@ func loadConfig() config {
 		RPID:                 env("RP_ID", "localhost"),
 		RPOrigin:             env("RP_ORIGIN", "http://localhost:8080"),
 		DBPath:               env("DB_PATH", "sprechfreund.db"),
-		ClaudeModel:          env("CLAUDE_MODEL", "claude-opus-5-5"),
+		ChatModel:            env("CHAT_MODEL", "gpt-6.2-sol"),
+		ReasoningEffort:      env("REASONING_EFFORT", "low"),
 		OpenAIKey:            os.Getenv("OPENAI_API_KEY"),
 		STTModel:             env("STT_MODEL", "gpt-4o-transcribe"),
 		TTSModel:             env("TTS_MODEL", "gpt-4o-mini-tts"),
@@ -134,7 +135,7 @@ func main() {
 		feedbackLimit: newRateLimiter(20, time.Hour),
 	}
 
-	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ClaudeModel, cfg.FakeAI)
+	log.Printf("listening on %s (RP_ID=%s, origin=%s, model=%s, fakeAI=%v)", cfg.ListenAddr, cfg.RPID, cfg.RPOrigin, cfg.ChatModel, cfg.FakeAI)
 	if cfg.AdminSetupToken == "" {
 		log.Println("warning: ADMIN_SETUP_TOKEN is not set; the first (admin) account cannot be registered (allowed only with FAKE_AI=1)")
 	}
@@ -155,9 +156,9 @@ func newTalkerFromConfig(cfg config) (*talker, error) {
 		f := newFakeAI()
 		return newTalker(cfg, f, f, f), nil
 	}
-	if cfg.OpenAIKey == "" || os.Getenv("ANTHROPIC_API_KEY") == "" {
+	if cfg.OpenAIKey == "" {
 		// Start anyway so admins can register and set up profiles; every turn reports the problem.
-		log.Println("warning: OPENAI_API_KEY or ANTHROPIC_API_KEY is not set; spoken turns will fail (FAKE_AI=1 runs without AI services)")
+		log.Println("warning: OPENAI_API_KEY is not set; spoken turns will fail (FAKE_AI=1 runs without AI services)")
 		u := unconfiguredAI{}
 		return newTalker(cfg, u, u, u), nil
 	}
@@ -168,8 +169,7 @@ func newTalkerFromConfig(cfg config) (*talker, error) {
 		voice:    cfg.TTSVoice,
 		http:     &http.Client{Timeout: 60 * time.Second},
 	}
-	chat := &claudeChat{client: anthropic.NewClient(), model: cfg.ClaudeModel}
-	return newTalker(cfg, audio, audio, chat), nil
+	return newTalker(cfg, audio, audio, newOpenAIChat(cfg)), nil
 }
 
 func (a *app) routes() http.Handler {

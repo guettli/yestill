@@ -133,9 +133,15 @@ func TestGameRoundOverHTTP(t *testing.T) {
 	if first["audio"] == "" || task["prompt"] == "" {
 		t.Fatalf("task: %+v", first)
 	}
-	// A new task starts with two pictures.
-	if n := len(task["choices"].([]any)); n != 2 {
-		t.Fatalf("new task should have 2 choices, got %d", n)
+	// A new task starts with two pictures (except repeating: one parent button; odd one out: four).
+	want := 2
+	if task["parentConfirm"] == true {
+		want = 1
+	} else if strings.HasPrefix(task["key"].(string), "zusammen:2:") {
+		want = 4
+	}
+	if n := len(task["choices"].([]any)); n != want {
+		t.Fatalf("new task should have %d choices, got %d", want, n)
 	}
 	// A wrong answer shows the right one ("Schau mal: …"), never "falsch", with praise to follow.
 	res := answer(task["key"].(string), "nonsense")
