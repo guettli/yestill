@@ -47,6 +47,7 @@ function card(u) {
       <button data-act="transcript">Gespräche anzeigen</button>
       <button data-act="memories">Notizen &amp; Erinnerungen</button>
       <a href="/report.html?user=${u.id}"><button>Bericht</button></a>
+      <button data-act="usage">Verbrauch &amp; Tempo</button>
     </div>
     <label class="muted">Heute erlebt (gilt heute und morgen als „gestern“; hilft der KI zu verstehen, was das Kind meint)</label>
     <textarea rows="2" name="todayNote" maxlength="500" placeholder="Zoo mit Oma. Elefant war riesig. Pommes gegessen.">${esc(u.todayNote || "")}</textarea>
@@ -75,6 +76,7 @@ function card(u) {
     <p><label class="muted"><input type="checkbox" name="useMemories" style="width:auto" ${u.useMemories ? "checked" : ""}>
       Erinnerungen an frühere Gespräche verwenden</label></p>
     <div class="row" style="margin-top:8px"><button class="primary" data-act="save">Speichern</button><span class="muted saved"></span></div>
+    <div class="usage"></div>
     <div class="memories"></div>
     <div class="transcript"></div>`;
   const q = (s) => d.querySelector(s);
@@ -107,6 +109,7 @@ function card(u) {
   if (delY) delY.onclick = async () => {
     try { await api(`/api/admin/users/${u.id}/day-note`, { text: "", yesterday: true }); load(); } catch (e) { $("err").textContent = e.message; }
   };
+  q('[data-act=usage]').onclick = () => showUsage(u, q(".usage"));
   q('[data-act=memories]').onclick = () => showMemories(u, q(".memories"));
   q('[data-act=transcript]').onclick = async () => {
     let lines;
@@ -117,13 +120,37 @@ function card(u) {
       const b = document.createElement("div");
       b.className = "bubble " + l.role;
       b.title = new Date(l.ts).toLocaleString();
-      b.textContent = (l.unclear ? "❓ " : "") + l.text + (l.latencyMs ? `  (${(l.latencyMs / 1000).toFixed(1)} s)` : "");
+      const sec = (ms) => (ms / 1000).toFixed(1).replace(".", ",") + " s";
+      const tm = l.latencyMs ? `  (${l.sttMs ? "Erkennung " + sec(l.sttMs) + " · " : ""}${l.firstTokenMs ? "KI " + sec(l.firstTokenMs) + " · " : ""}Stimme nach ${sec(l.latencyMs)})` : "";
+      b.textContent = (l.unclear ? "❓ " : "") + l.text + tm;
       if (l.unclear) b.title += " · die KI hat das nicht verstanden";
       t.appendChild(b);
     }
   };
   return d;
 }
+// Usage per day; the cost estimate uses list prices of claude-opus-5-5 and is only a rough guide.
+async function showUsage(u, box) {
+  let data;
+  try { data = await api(`/api/admin/users/${u.id}/usage`); } catch (e) { $("err").textContent = e.message; return; }
+  box.innerHTML = "";
+  const h = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+  box.appendChild(h("h3", "Verbrauch (" + data.model + ")"));
+  if (!data.days.length) { box.appendChild(h("p", "Noch nichts.", "muted")); return; }
+  const t = document.createElement("table");
+  const PRICE = data.prices; // USD per million tokens of the configured model, or null
+  t.innerHTML = "<tr><th>Tag</th><th>Anfragen</th><th>Tokens ein</th><th>davon Cache</th><th>Tokens aus</th><th>Zeichen Stimme</th><th>ca. KI-Kosten</th></tr>";
+  for (const d of data.days) {
+    const all = d.inputTokens + d.cacheRead + d.cacheWrite;
+    const usd = PRICE ? (d.inputTokens * PRICE.input + d.cacheRead * PRICE.cacheRead + d.cacheWrite * PRICE.cacheWrite + d.outputTokens * PRICE.output) / 1e6 : null;
+    const tr = document.createElement("tr");
+    for (const v of [d.day, d.turns, all, all ? Math.round(100 * d.cacheRead / all) + " %" : "–", d.outputTokens, d.ttsChars, usd === null ? "–" : "$" + usd.toFixed(2)]) tr.appendChild(h("td", String(v)));
+    t.appendChild(tr);
+  }
+  box.appendChild(t);
+  box.appendChild(h("p", "Grobe Schätzung mit den Listenpreisen von " + data.model + ", ohne Spracherkennung und Stimme (OpenAI). Preise können sich ändern.", "muted"));
+}
+
 async function showMemories(u, box) {
   let data;
   try { data = await api(`/api/admin/users/${u.id}/memories`); } catch (e) { $("err").textContent = e.message; return; }

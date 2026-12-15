@@ -80,6 +80,20 @@ var migrations = []string{
 	 );
 	 ALTER TABLE transcript ADD COLUMN unclear INTEGER NOT NULL DEFAULT 0;`,
 	`ALTER TABLE users ADD COLUMN session_minutes INTEGER NOT NULL DEFAULT 10;`,
+	`CREATE TABLE usage_daily (
+		user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		day           TEXT NOT NULL,
+		turns         INTEGER NOT NULL DEFAULT 0,
+		input_tokens  INTEGER NOT NULL DEFAULT 0,
+		cache_read    INTEGER NOT NULL DEFAULT 0,
+		cache_write   INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		tts_chars     INTEGER NOT NULL DEFAULT 0,
+		stt_calls     INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (user_id, day)
+	 );
+	 ALTER TABLE transcript ADD COLUMN stt_ms INTEGER NOT NULL DEFAULT 0;
+	 ALTER TABLE transcript ADD COLUMN first_token_ms INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func migrate(db *sql.DB) error {
@@ -389,12 +403,14 @@ type transcriptLine struct {
 	Role      string `json:"role"`
 	Text      string `json:"text"`
 	LatencyMS int64  `json:"latencyMs,omitempty"`
+	STTMS     int64  `json:"sttMs,omitempty"`
+	TokenMS   int64  `json:"firstTokenMs,omitempty"`
 	Unclear   bool   `json:"unclear,omitempty"` // the AI did not understand this utterance
 }
 
 func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
-	rows, err := s.db.Query(`SELECT ts, role, text, latency_ms, unclear FROM (
-		SELECT id, ts, role, text, latency_ms, unclear FROM transcript WHERE user_id = ? ORDER BY id DESC LIMIT ?
+	rows, err := s.db.Query(`SELECT ts, role, text, latency_ms, unclear, stt_ms, first_token_ms FROM (
+		SELECT id, ts, role, text, latency_ms, unclear, stt_ms, first_token_ms FROM transcript WHERE user_id = ? ORDER BY id DESC LIMIT ?
 	) ORDER BY id`, userID, limit)
 	if err != nil {
 		return nil, err
@@ -403,7 +419,7 @@ func (s *store) transcript(userID int64, limit int) ([]transcriptLine, error) {
 	out := []transcriptLine{}
 	for rows.Next() {
 		var l transcriptLine
-		if err := rows.Scan(&l.TS, &l.Role, &l.Text, &l.LatencyMS, &l.Unclear); err != nil {
+		if err := rows.Scan(&l.TS, &l.Role, &l.Text, &l.LatencyMS, &l.Unclear, &l.STTMS, &l.TokenMS); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -570,5 +586,12 @@ func (s *store) dayNote(userID int64, day string) (string, error) {
 func (s *store) markLastUtteranceUnclear(userID int64) error {
 	_, err := s.db.Exec(`UPDATE transcript SET unclear = 1 WHERE id =
 		(SELECT MAX(id) FROM transcript WHERE user_id = ? AND role = 'user')`, userID)
+	return err
+}
+
+// addAnswer stores the AI's answer with the turn's timings.
+func (s *store) addAnswer(userID int64, text string, t timings) error {
+	_, err := s.db.Exec(`INSERT INTO transcript(user_id, ts, role, text, latency_ms, stt_ms, first_token_ms) VALUES (?, ?, 'assistant', ?, ?, ?, ?)`,
+		userID, now(), text, t.FirstAudio.Milliseconds(), t.STT.Milliseconds(), t.FirstToken.Milliseconds())
 	return err
 }

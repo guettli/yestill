@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 )
@@ -58,6 +59,7 @@ type openAIAudio struct {
 }
 
 func (o *openAIAudio) Transcribe(ctx context.Context, audio []byte, filename string, loc *locale, hint string) (string, error) {
+	usageFrom(ctx).addSTT()
 	if filename == "" {
 		filename = "audio.webm"
 	}
@@ -97,6 +99,7 @@ func (o *openAIAudio) Transcribe(ctx context.Context, audio []byte, filename str
 }
 
 func (o *openAIAudio) Synthesize(ctx context.Context, text, voice string) ([]byte, string, error) {
+	usageFrom(ctx).addTTS(utf8.RuneCountInString(text))
 	payload, _ := json.Marshal(map[string]any{
 		"model":           o.ttsModel,
 		"voice":           o.voice,
@@ -159,6 +162,8 @@ func (c *claudeChat) Chat(ctx context.Context, req chatRequest, onText func(stri
 	messages = append(messages, anthropic.NewUserMessage(anthropic.NewTextBlock(req.User)))
 
 	stream := c.client.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
+		// Cache the growing conversation too (the system prompt has its own breakpoint).
+		CacheControl: anthropic.NewCacheControlEphemeralParam(),
 		Model:        anthropic.Model(c.model),
 		MaxTokens:    2048,
 		System:       system,
@@ -181,6 +186,8 @@ func (c *claudeChat) Chat(ctx context.Context, req chatRequest, onText func(stri
 		full.WriteString(td.Text)
 		onText(td.Text)
 	}
+	// For an interrupted stream the output count is a lower bound (the final delta never came).
+	usageFrom(ctx).addTokens(msg.Usage.InputTokens, msg.Usage.CacheReadInputTokens, msg.Usage.CacheCreationInputTokens, msg.Usage.OutputTokens)
 	if err := stream.Err(); err != nil {
 		return "", false, err
 	}
@@ -225,6 +232,7 @@ func newFakeAI() *fakeAI {
 }
 
 func (f *fakeAI) Transcribe(ctx context.Context, audio []byte, filename string, loc *locale, hint string) (string, error) {
+	usageFrom(ctx).addSTT()
 	if len(audio) == 0 {
 		return "", nil
 	}
@@ -269,6 +277,7 @@ func (f *fakeAI) Chat(ctx context.Context, req chatRequest, onText func(string))
 }
 
 func (f *fakeAI) Synthesize(ctx context.Context, text, voice string) ([]byte, string, error) {
+	usageFrom(ctx).addTTS(utf8.RuneCountInString(text))
 	return beepWAV(150 * time.Millisecond), "audio/wav", nil
 }
 
@@ -321,6 +330,7 @@ func (c *claudeChat) Summarize(ctx context.Context, system, transcript string) (
 	if err != nil {
 		return summary{}, err
 	}
+	usageFrom(ctx).addTokens(msg.Usage.InputTokens, msg.Usage.CacheReadInputTokens, msg.Usage.CacheCreationInputTokens, msg.Usage.OutputTokens)
 	if msg.StopReason == anthropic.StopReasonRefusal || msg.StopReason == anthropic.StopReasonMaxTokens {
 		return summary{}, fmt.Errorf("%w: stop reason %s", errSummaryImpossible, msg.StopReason)
 	}

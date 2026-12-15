@@ -106,7 +106,11 @@ func (a *app) summarizeUser(ctx context.Context, u *user, quietSince time.Time) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	s, err := a.talk.summarizer.Summarize(ctx, system, b.String())
+	use := &usage{}
+	s, err := a.talk.summarizer.Summarize(withUsage(ctx, use), system, b.String())
+	if err := a.db.addUsage(u.ID, dayKey(time.Now()), 0, use); err != nil {
+		log.Printf("usage: %v", err)
+	}
 	if errors.Is(err, errSummaryImpossible) || err != nil && a.backoff.failed(u.ID) {
 		// Give up on these lines for good instead of paying for the same call again and again.
 		log.Printf("summary user=%d: giving up: %v", u.ID, err)
