@@ -217,6 +217,14 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   }
   await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
   await expect(kid.locator("#stars")).toContainText("⭐");
+
+  // Naming: say the word; the written words are a help.
+  await kid.goto("/games.html");
+  await kid.locator(".topic", { hasText: "Was ist das?" }).click();
+  await expect(kid.locator("#help")).toBeVisible();
+  await expect(kid.locator("#choices")).toBeHidden();
+  await kid.click("#help");
+  await expect(kid.locator(".gchoice")).toHaveCount(2);
   await kid.goto("/talk.html");
 
   // Feedback from any page, with what was on screen.

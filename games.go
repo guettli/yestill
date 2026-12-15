@@ -46,6 +46,9 @@ type gameTask struct {
 	Big    string     `json:"big,omitempty"`   // big text or emoji above the choices
 	Clock  *gameClock `json:"clock,omitempty"` // clock to read
 	Count  *gameCount `json:"count,omitempty"` // things to count, shown in a dice-like pattern
+	// SpeakOnly tasks are answered by speaking; the choices are a help shown on request, and a
+	// tapped answer counts as "helped", not as solved.
+	SpeakOnly bool `json:"speakOnly,omitempty"`
 	// Question is the part of a long prompt that 🔁 repeats (stories).
 	Question string       `json:"question,omitempty"`
 	Choices  []gameChoice `json:"choices"`

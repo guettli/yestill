@@ -358,6 +358,9 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 		return
 	}
 	correct := req.Choice == t.answer
+	// A speak-only task solved by tapping the help is "helped": friendly, but not yet solved,
+	// so it comes back soon to be said.
+	helped := t.SpeakOnly && !spoken && correct
 	reward := sess.reward
 	sess.current = nil
 	sess.lastMiss = !correct
@@ -373,7 +376,10 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	if spoken {
 		logged = "🎤 " + logged + " („" + firstRunes(heard, 60) + "“)" // what was heard, for the parents
 	}
-	if err := a.db.recordAnswer(u.ID, *t, logged, correct, reward, time.Now()); err != nil {
+	if helped {
+		logged = "💡 " + logged
+	}
+	if err := a.db.recordAnswer(u.ID, *t, logged, correct && !helped, reward, time.Now()); err != nil {
 		log.Printf("game: %v", err)
 	}
 	// Always positive. Right: praise, then the answer as a sentence. Not right: "Schau mal: …"
@@ -388,6 +394,11 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 		p = "Super gesagt!"
 		text = p + " " + t.said
 		clips = []string{a.gameSay(r, u, voice, p).Audio, a.gameSay(r, u, voice, t.said).Audio}
+	} else if helped {
+		// Model the word and invite saying it, without pressure.
+		invite := "Sag du mal: " + t.answer + "!"
+		text = "Ja! " + t.said + " " + invite
+		clips = []string{a.gameSay(r, u, voice, "Ja!").Audio, a.gameSay(r, u, voice, t.said).Audio, a.gameSay(r, u, voice, invite).Audio}
 	} else if correct {
 		clips = []string{a.gameSay(r, u, voice, p).Audio, a.gameSay(r, u, voice, t.said).Audio}
 	} else {

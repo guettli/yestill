@@ -219,3 +219,63 @@ func sentenceFor(c category, m noun) string {
 		return "Mit " + d + " kann man fahren."
 	}
 }
+
+// Naming: the child sees a picture and says the word (expressive vocabulary, the core of speech
+// practice). Choices are only a help. Level 2: the animal sounds, said by the child.
+var namingNouns = append(append([]noun{}, listenNouns...),
+	noun{"Löffel", "🥄", "der"}, noun{"Bett", "🛏️", "das"}, noun{"Zug", "🚆", "der"}, noun{"Fahrrad", "🚲", "das"},
+	noun{"Jacke", "🧥", "die"}, noun{"Hose", "👖", "die"}, noun{"Sonne", "☀️", "die"}, noun{"Mond", "🌙", "der"},
+	noun{"Brot", "🍞", "das"}, noun{"Käse", "🧀", "der"}, noun{"Pferd", "🐴", "das"}, noun{"Kuh", "🐄", "die"},
+)
+
+func init() {
+	gameSkills = append(gameSkills, &gameSkill{
+		ID: "benennen", Emoji: "🗣️", Label: "Was ist das?", Levels: 2,
+		items: func(level int) []string {
+			var out []string
+			if level == 1 {
+				for _, n := range namingNouns {
+					out = append(out, n.Word)
+				}
+				return out
+			}
+			for _, a := range animalSounds {
+				out = append(out, a.Animal)
+			}
+			return out
+		},
+		make: func(level int, item string, now time.Time) gameTask {
+			if level == 1 {
+				n := namingNouns[0]
+				var pool []string
+				for _, x := range namingNouns {
+					pool = append(pool, x.Word)
+					if x.Word == item {
+						n = x
+					}
+				}
+				cs := []gameChoice{{ID: n.Word, Label: n.Word}}
+				for _, o := range pickOthers(pool, n.Word, 1) {
+					cs = append(cs, gameChoice{ID: o, Label: o})
+				}
+				return gameTask{Prompt: "Was ist das?", Big: n.Emoji, SpeakOnly: true, Choices: cs, answer: n.Word,
+					said: "Das ist " + n.indefinite() + "."}
+			}
+			an := animalSounds[0]
+			var pool []string
+			for _, x := range animalSounds {
+				pool = append(pool, x.Sound)
+				if x.Animal == item {
+					an = x
+				}
+			}
+			cs := []gameChoice{{ID: an.Sound, Label: an.Sound}}
+			for _, o := range pickOthers(pool, an.Sound, 1) {
+				cs = append(cs, gameChoice{ID: o, Label: o})
+			}
+			subject := strings.ToUpper(an.Article[:1]) + an.Article[1:] + " " + an.Animal
+			return gameTask{Prompt: "Was sagt " + an.Article + " " + an.Animal + "?", Big: an.Emoji, SpeakOnly: true,
+				Choices: cs, answer: an.Sound, said: subject + " sagt " + an.Sound + "."}
+		},
+	})
+}

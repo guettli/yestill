@@ -384,3 +384,40 @@ func TestFeelingsAreUnambiguous(t *testing.T) {
 		}
 	}
 }
+
+func TestNamingByTapIsHelpedNotSolved(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	h := a.routes()
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?skill=benennen", nil), c)
+	var n map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &n)
+	task := n["task"].(map[string]any)
+	if task["speakOnly"] != true {
+		t.Fatalf("naming must be speak-only: %v", task["prompt"])
+	}
+	answer := a.games.session(1).current.answer
+	body := `{"key":"` + task["key"].(string) + `","choice":"` + answer + `"}`
+	var res map[string]any
+	_ = json.Unmarshal(do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(body)), c).Body.Bytes(), &res)
+	if res["correct"] != true || !strings.Contains(res["text"].(string), "Sag du mal: "+answer) {
+		t.Fatalf("helped: correct=%v text=%v", res["correct"], res["text"])
+	}
+	cards, _ := a.db.gameCards(1)
+	if len(cards) != 1 || cards[0].Box != 1 {
+		t.Fatalf("a tapped naming task must come back soon: %+v", cards)
+	}
+}
+
+func TestNamingTasksRead(t *testing.T) {
+	for key, want := range map[string][2]string{
+		"benennen:1:Löffel": {"Was ist das?", "Das ist ein Löffel."},
+		"benennen:1:Sonne":  {"Was ist das?", "Das ist eine Sonne."},
+		"benennen:2:Kuh":    {"Was sagt die Kuh?", "Die Kuh sagt Muh."},
+	} {
+		task, ok := buildTask(key, time.Now())
+		if !ok || task.Prompt != want[0] || task.said != want[1] || !task.SpeakOnly {
+			t.Errorf("%s: %q / %q", key, task.Prompt, task.said)
+		}
+	}
+}
