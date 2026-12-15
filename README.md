@@ -23,13 +23,20 @@ Live: <https://yestill.relaxandplay.de/> (Deployment über
 - **Bildauswahl** bei Entweder-oder-Fragen: sagen oder antippen. Ein angetipptes Wort wird
   vorgesprochen.
 - **🔁 Nochmal hören**, ein leiser Ton „du bist dran“, Unterbrechen durch Antippen.
+- **Nicht verstanden?** Dann rät die KI nicht, sondern bietet zwei Bilder zur Auswahl an.
+- **Wackliges WLAN:** Die Aufnahme geht nicht verloren; sie wird automatisch noch einmal
+  geschickt, sonst reicht ein Tipp auf „📨 Nochmal schicken“.
+- **👋 Tschüss:** Die KI verabschiedet sich und nennt Schönes aus dem Gespräch, danach zeigt
+  der Bildschirm „Heute:“ mit den Bildern des Gesprächs (antippen = Wort hören).
 - **Elternmenü** nur per langem Druck auf ⚙︎ (damit sich das Kind nicht abmeldet).
 
 ## Was die Eltern (Admins) einstellen
 
 Unter `/admin.html` pro Kind:
 
-- **Profil:** Familie, Haustiere, Lieblingsthemen, was heute war. Macht die Antworten persönlich.
+- **Heute erlebt:** ein, zwei Sätze über den Tag („Zoo mit Oma“). Hilft der KI zu verstehen, was
+  das Kind meint, und füllt die Karte ☀️ Heute.
+- **Profil:** Familie, Haustiere, Lieblingsthemen. Macht die Antworten persönlich.
 - **Zielwörter** (z. B. von der Logopädin): Die KI benutzt sie, wenn sie passen, ohne
   Nachsprechen zu verlangen.
 - **Sprechtempo** der Stimme, **Pause** bis Ende der Aufnahme, **Wartezeit** bis zum ersten Wort.
@@ -37,7 +44,10 @@ Unter `/admin.html` pro Kind:
   **Notiz für die Eltern** (worüber gesprochen wurde, Idee für die nächsten Tage, Wörter aus dem
   Gespräch) und es werden Erinnerungen gespeichert, die die KI später aufgreifen kann. Heikle
   Themen landen nur in der Elternnotiz. Erinnerungen lassen sich löschen.
-- **Gespräche** nachlesen, mit der Zeit bis zur ersten Antwort.
+- **Gespräche** nachlesen (❓ = nicht verstanden), mit der Zeit bis zur ersten Antwort.
+- **Bericht** für Eltern und Logopädie (7–90 Tage, drucken/PDF oder CSV): gesagt/verstanden,
+  typische Länge, Zielwörter spontan oder nachgesprochen, längste Äußerungen, Notizen.
+- **Tschüss-Knopf hervorheben** nach einer Übungszeit (Standard 10 Minuten).
 
 ## Erste Einrichtung
 
