@@ -62,10 +62,11 @@ func (u *usage) addSTT() {
 }
 
 // timings of one turn, stored with the AI's transcript line.
+// Upload time is not included: the clock starts when the request has been read.
 type timings struct {
 	STT        time.Duration // speech-to-text
-	FirstToken time.Duration // from the start of the turn to the first text of the model
-	FirstAudio time.Duration // from the start of the turn to the first spoken sentence
+	FirstToken time.Duration // the model alone: from its request to its first text
+	FirstAudio time.Duration // from the start of the turn to the first spoken sentence (cumulative)
 }
 
 type usageDay struct {
@@ -126,5 +127,13 @@ func (a *app) adminUsage(w http.ResponseWriter, r *http.Request, _ *user) {
 		httpError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]any{"model": a.cfg.ClaudeModel, "days": days})
+	writeJSON(w, map[string]any{"model": a.cfg.ClaudeModel, "prices": modelPrices[a.cfg.ClaudeModel], "days": days})
+}
+
+// modelPrices are list prices in USD per million tokens, for the rough estimate in admin.
+// Unknown models get no estimate.
+var modelPrices = map[string]map[string]float64{
+	"claude-opus-5-5":   {"input": 4, "cacheRead": 0.2, "cacheWrite": 5, "output": 20},
+	"claude-sonnet-5-5": {"input": 2, "cacheRead": 0.2, "cacheWrite": 2.5, "output": 10},
+	"claude-haiku-5-5":  {"input": 0.1, "cacheRead": 0.01, "cacheWrite": 0.125, "output": 0.5},
 }

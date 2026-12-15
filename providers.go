@@ -186,6 +186,7 @@ func (c *claudeChat) Chat(ctx context.Context, req chatRequest, onText func(stri
 		full.WriteString(td.Text)
 		onText(td.Text)
 	}
+	// For an interrupted stream the output count is a lower bound (the final delta never came).
 	usageFrom(ctx).addTokens(msg.Usage.InputTokens, msg.Usage.CacheReadInputTokens, msg.Usage.CacheCreationInputTokens, msg.Usage.OutputTokens)
 	if err := stream.Err(); err != nil {
 		return "", false, err

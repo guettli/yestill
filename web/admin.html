@@ -121,7 +121,7 @@ function card(u) {
       b.className = "bubble " + l.role;
       b.title = new Date(l.ts).toLocaleString();
       const sec = (ms) => (ms / 1000).toFixed(1).replace(".", ",") + " s";
-      const tm = l.latencyMs ? `  (${l.sttMs ? "Erkennung " + sec(l.sttMs) + " · " : ""}${l.firstTokenMs ? "KI " + sec(l.firstTokenMs) + " · " : ""}Stimme ${sec(l.latencyMs)})` : "";
+      const tm = l.latencyMs ? `  (${l.sttMs ? "Erkennung " + sec(l.sttMs) + " · " : ""}${l.firstTokenMs ? "KI " + sec(l.firstTokenMs) + " · " : ""}Stimme nach ${sec(l.latencyMs)})` : "";
       b.textContent = (l.unclear ? "❓ " : "") + l.text + tm;
       if (l.unclear) b.title += " · die KI hat das nicht verstanden";
       t.appendChild(b);
@@ -130,7 +130,6 @@ function card(u) {
   return d;
 }
 // Usage per day; the cost estimate uses list prices of claude-opus-5-5 and is only a rough guide.
-const PRICE = { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20 }; // USD per million tokens
 async function showUsage(u, box) {
   let data;
   try { data = await api(`/api/admin/users/${u.id}/usage`); } catch (e) { $("err").textContent = e.message; return; }
@@ -139,16 +138,17 @@ async function showUsage(u, box) {
   box.appendChild(h("h3", "Verbrauch (" + data.model + ")"));
   if (!data.days.length) { box.appendChild(h("p", "Noch nichts.", "muted")); return; }
   const t = document.createElement("table");
-  t.innerHTML = "<tr><th>Tag</th><th>Runden</th><th>Tokens ein</th><th>davon Cache</th><th>Tokens aus</th><th>Zeichen Stimme</th><th>ca. KI-Kosten</th></tr>";
+  const PRICE = data.prices; // USD per million tokens of the configured model, or null
+  t.innerHTML = "<tr><th>Tag</th><th>Anfragen</th><th>Tokens ein</th><th>davon Cache</th><th>Tokens aus</th><th>Zeichen Stimme</th><th>ca. KI-Kosten</th></tr>";
   for (const d of data.days) {
     const all = d.inputTokens + d.cacheRead + d.cacheWrite;
-    const usd = (d.inputTokens * PRICE.input + d.cacheRead * PRICE.cacheRead + d.cacheWrite * PRICE.cacheWrite + d.outputTokens * PRICE.output) / 1e6;
+    const usd = PRICE ? (d.inputTokens * PRICE.input + d.cacheRead * PRICE.cacheRead + d.cacheWrite * PRICE.cacheWrite + d.outputTokens * PRICE.output) / 1e6 : null;
     const tr = document.createElement("tr");
-    for (const v of [d.day, d.turns, all, all ? Math.round(100 * d.cacheRead / all) + " %" : "–", d.outputTokens, d.ttsChars, "$" + usd.toFixed(2)]) tr.appendChild(h("td", String(v)));
+    for (const v of [d.day, d.turns, all, all ? Math.round(100 * d.cacheRead / all) + " %" : "–", d.outputTokens, d.ttsChars, usd === null ? "–" : "$" + usd.toFixed(2)]) tr.appendChild(h("td", String(v)));
     t.appendChild(tr);
   }
   box.appendChild(t);
-  box.appendChild(h("p", "Ohne Kosten für Spracherkennung und Stimme (OpenAI). Preise können sich ändern.", "muted"));
+  box.appendChild(h("p", "Grobe Schätzung mit den Listenpreisen von " + data.model + ", ohne Spracherkennung und Stimme (OpenAI). Preise können sich ändern.", "muted"));
 }
 
 async function showMemories(u, box) {

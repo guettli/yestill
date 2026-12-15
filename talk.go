@@ -101,8 +101,10 @@ func (t *talker) remember(userID int64, turn chatTurn) {
 		t.convs[userID] = c
 	}
 	c.turns = append(c.turns, turn)
-	if over := len(c.turns) - t.cfg.ConversationMaxTurns; over > 0 {
-		c.turns = c.turns[over:]
+	// Trim in chunks, not one turn per turn: a stable history prefix keeps the prompt cache warm.
+	if len(c.turns) > t.cfg.ConversationMaxTurns {
+		drop := len(c.turns) - t.cfg.ConversationMaxTurns + t.cfg.ConversationMaxTurns/3
+		c.turns = c.turns[min(drop, len(c.turns)-1):]
 	}
 	c.lastUsed = time.Now()
 }
@@ -287,7 +289,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	tm.FirstAudio = firstAudio
 	if !res.FirstText.IsZero() {
-		tm.FirstToken = res.FirstText.Sub(started)
+		tm.FirstToken = res.FirstText.Sub(res.ChatStart) // the model alone
 	}
 	log.Printf("turn user=%d stt=%s first-token=%s first-audio=%s tokens in=%d cached=%d out=%d",
 		u.ID, tm.STT.Round(time.Millisecond), tm.FirstToken.Round(time.Millisecond), tm.FirstAudio.Round(time.Millisecond),
@@ -390,6 +392,7 @@ type replyResult struct {
 	Choices   []picture
 	Unclear   bool      // the model said it did not understand the child
 	FirstText time.Time // when the model's first text arrived
+	ChatStart time.Time // when the model request started
 }
 
 // reply streams the chat answer, cuts it into sentences and synthesizes them concurrently while
@@ -472,6 +475,7 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice,
 			pending.WriteString(rest)
 		}
 	}
+	res.ChatStart = time.Now()
 	full, refused, err := t.chat.Chat(ctx, req, func(text string) {
 		if res.FirstText.IsZero() {
 			res.FirstText = time.Now()
@@ -848,7 +852,11 @@ func (a *app) say(w http.ResponseWriter, r *http.Request, u *user) {
 	ev, ok := a.talk.cueCache[key]
 	a.talk.mu.Unlock()
 	if !ok {
-		ev = a.talk.sayEvent(r.Context(), key.voice, key.text)
+		use := &usage{}
+		ev = a.talk.sayEvent(withUsage(r.Context(), use), key.voice, key.text)
+		if err := a.db.addUsage(u.ID, dayKey(time.Now()), 0, use); err != nil {
+			log.Printf("usage: %v", err)
+		}
 		if ev.Audio != "" {
 			a.talk.mu.Lock()
 			if len(a.talk.cueCache) > 500 {
