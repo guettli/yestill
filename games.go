@@ -55,8 +55,10 @@ type gameTask struct {
 	Choices  []gameChoice `json:"choices"`
 	answer   string       // id of the right choice
 	said     string       // the right answer as a sentence, for feedback
-	// minChoices is how many pictures a new task keeps (default 2; "what does not fit" needs 3).
+	// minChoices is how many pictures a new task keeps (default 2; "what does not fit" keeps all).
 	minChoices int
+	// easyPrompt replaces Prompt for new and missed tasks ("Was kann man nicht essen?").
+	easyPrompt string
 	help       string // spoken help for speak-only tasks ("Ist das ein Hund oder eine Katze?")
 }
 
@@ -68,6 +70,9 @@ type gameSkill struct {
 	// SpeakOnly skills are answered by speaking (naming). They are never used as the easy task
 	// after a miss, at most twice in a mixed round, and not at all without a microphone.
 	SpeakOnly bool
+	// ready, if set, says whether a new item may be offered yet (e.g. only categories the child
+	// already knows).
+	ready func(level int, item string, cards []gameCard) bool
 	// items returns all item ids of a level (stable), make builds the task for one.
 	items func(level int) []string
 	make  func(level int, item string, now time.Time) gameTask

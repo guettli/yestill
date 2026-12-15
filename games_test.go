@@ -498,13 +498,37 @@ func TestOddOneOut(t *testing.T) {
 					}
 				}
 			}
-			if kept := fewerChoices(task.Choices, task.answer, max(2, task.minChoices)); len(kept) != 3 || kept[0].ID != o.Word {
-				t.Fatalf("new odd-one-out keeps three pictures: %v", kept)
+			if kept := fewerChoices(task.Choices, task.answer, max(2, task.minChoices)); len(kept) != 4 {
+				t.Fatalf("new odd-one-out keeps all pictures: %v", kept)
+			}
+			if task.easyPrompt != c.Not || c.Not == "" {
+				t.Fatalf("easy prompt: %q", task.easyPrompt)
 			}
 		}
 	}
 	task, _ := buildTask("zusammen:2:essen:Schuh", time.Now())
 	if task.said != "Der Schuh passt nicht. Die anderen kann man essen." {
 		t.Errorf("said: %q", task.said)
+	}
+}
+
+func TestOddOneOutOnlyForKnownCategories(t *testing.T) {
+	now := time.Now()
+	var cards []gameCard
+	// All level-1 cards seen, "essen" well known: level 2 is open, but only for "essen".
+	for _, c := range categories {
+		for _, m := range c.Members {
+			box := 2
+			if c.ID == "essen" {
+				box = 3
+			}
+			cards = append(cards, gameCard{Key: cardKey("zusammen", 1, c.ID+":"+m.Word), Skill: "zusammen", Level: 1, Box: box, Due: now.Add(time.Hour)})
+		}
+	}
+	for range 30 {
+		k := chooseNext(&gameSession{}, cards, now, "zusammen", false)
+		if strings.HasPrefix(k, "zusammen:2:") && !strings.HasPrefix(k, "zusammen:2:essen:") {
+			t.Fatalf("odd one out for an unknown category: %s", k)
+		}
 	}
 }
