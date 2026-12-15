@@ -1177,3 +1177,30 @@ func TestUsageAndTimingsAreRecorded(t *testing.T) {
 		t.Fatalf("admin usage: %s", rec.Body)
 	}
 }
+
+func TestAnswerIsCappedAndAlertFlagged(t *testing.T) {
+	a := testApp(t)
+	f := newFakeAI()
+	long := "[[eltern]] [[🩹|Pflaster]] Oh, das tut weh. Sag es gleich Mama. Ich bin bei dir. Das ist ein vierter Satz. Und ein fünfter."
+	a.talk = newTalker(a.cfg, f, f, scriptedChat{answer: long})
+	u, c := newUser(t, a, "kid")
+	body := do(t, a.routes(), turnRequest(t, []byte("x")), c).Body.String()
+	if strings.Contains(body, "vierter") || strings.Contains(body, "eltern") {
+		t.Fatalf("not capped or marker leaked: %s", body)
+	}
+	lines, _ := a.db.transcript(u.ID, 5)
+	if !lines[0].Alert {
+		t.Fatalf("child line not flagged: %+v", lines)
+	}
+	if n, _ := a.db.recentAlerts(u.ID, time.Now().Add(-time.Hour)); n != 1 {
+		t.Fatalf("alerts: %d", n)
+	}
+}
+
+func TestLeadingAlertMarker(t *testing.T) {
+	var f markerFilter
+	out := f.feed("[[eltern]] [[🩹|Pflaster]] Oh je.") + f.flush()
+	if !f.alert || f.pic == nil || strings.Contains(out, "[[") {
+		t.Fatalf("alert=%v pic=%v out=%q", f.alert, f.pic, out)
+	}
+}

@@ -165,7 +165,7 @@ func (c *claudeChat) Chat(ctx context.Context, req chatRequest, onText func(stri
 		// Cache the growing conversation too (the system prompt has its own breakpoint).
 		CacheControl: anthropic.NewCacheControlEphemeralParam(),
 		Model:        anthropic.Model(c.model),
-		MaxTokens:    2048,
+		MaxTokens:    1024, // answers are short; the spoken part is capped in reply() as well
 		System:       system,
 		Messages:     messages,
 		OutputConfig: anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffortLow},

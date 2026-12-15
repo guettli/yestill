@@ -39,6 +39,7 @@ function card(u) {
   d.innerHTML = `
     <div class="topbar">
       <b>${esc(u.name)}</b>
+      ${u.alerts ? `<span class="alert-badge" title="Das Kind hat etwas erzählt, das ihr wissen solltet. Siehe Gespräche (⚠).">⚠ ${u.alerts} Hinweis${u.alerts > 1 ? "e" : ""}</span>` : ""}
       <span class="muted">${u.approved ? "freigeschaltet" : "wartet"}${u.isAdmin ? " · Admin" : ""}</span>
     </div>
     <div class="row" style="margin:8px 0">
@@ -122,7 +123,8 @@ function card(u) {
       b.title = new Date(l.ts).toLocaleString();
       const sec = (ms) => (ms / 1000).toFixed(1).replace(".", ",") + " s";
       const tm = l.latencyMs ? `  (${l.sttMs ? "Erkennung " + sec(l.sttMs) + " · " : ""}${l.firstTokenMs ? "KI " + sec(l.firstTokenMs) + " · " : ""}Stimme nach ${sec(l.latencyMs)})` : "";
-      b.textContent = (l.unclear ? "❓ " : "") + l.text + tm;
+      b.textContent = (l.alert ? "⚠ " : "") + (l.unclear ? "❓ " : "") + l.text + tm;
+      if (l.alert) b.classList.add("alert-line");
       if (l.unclear) b.title += " · die KI hat das nicht verstanden";
       t.appendChild(b);
     }

@@ -70,6 +70,12 @@ func newTalker(cfg config, stt transcriber, tts synthesizer, chat chatter) *talk
 
 const turnTimeout = 60 * time.Second
 
+// What is spoken of one answer at most, whatever the model writes.
+const (
+	maxSpokenSentences = 3
+	maxSpokenWords     = 45
+)
+
 func (t *talker) dropIdle() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -302,6 +308,12 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 			log.Printf("transcript: %v", err)
 		}
 	}
+	if res.Alert {
+		log.Printf("turn user=%d: the parents should know about this", u.ID)
+		if err := a.db.markLastChildLineAlert(u.ID); err != nil {
+			log.Printf("transcript: %v", err)
+		}
+	}
 	// The history keeps the marker so the model sees its own format and can keep the picture.
 	// If the model forgot it, the picture still on screen stands in.
 	pic := res.Picture
@@ -391,6 +403,8 @@ type replyResult struct {
 	Fallback  bool     // the answer was replaced by the friendly fallback
 	Choices   []picture
 	Unclear   bool      // the model said it did not understand the child
+	Alert     bool      // the parents should know about what the child said
+	Capped    bool      // the answer was cut after maxSpokenSentences / maxSpokenWords
 	FirstText time.Time // when the model's first text arrived
 	ChatStart time.Time // when the model request started
 }
@@ -427,9 +441,20 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice,
 		slots <- slot
 	}
 	var spoken []string
+	// A hard cap on what is spoken, whatever the model writes: a rambling answer is cut.
+	chatCtx, stopChat := context.WithCancel(ctx)
+	defer stopChat()
+	words := 0
 	emit := func(sentence string) {
+		// Flags count even after the cap.
 		if unclearRe.MatchString(sentence) {
 			res.Unclear = true
+		}
+		if alertRe.MatchString(sentence) {
+			res.Alert = true
+		}
+		if res.Capped {
+			return
 		}
 		if cs := parseChoices(sentence); cs != nil && res.Choices == nil && echo == "" && !noChoices {
 			// No choices on the answer to a tap: speech stays the first channel.
@@ -452,6 +477,11 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice,
 		slot := make(chan turnEvent, 1)
 		slots <- slot
 		go func() { slot <- t.sayEvent(ctx, voice, sentence) }()
+		words += len(strings.Fields(sentence))
+		if len(spoken) >= maxSpokenSentences || words >= maxSpokenWords {
+			res.Capped = true
+			stopChat()
+		}
 	}
 
 	var filter markerFilter
@@ -459,6 +489,9 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice,
 	split := func(text string) {
 		if filter.unclear {
 			res.Unclear = true
+		}
+		if filter.alert {
+			res.Alert = true
 		}
 		if filter.pic != nil && res.Picture == nil {
 			res.Picture = filter.pic
@@ -476,12 +509,17 @@ func (t *talker) reply(ctx context.Context, req chatRequest, loc *locale, voice,
 		}
 	}
 	res.ChatStart = time.Now()
-	full, refused, err := t.chat.Chat(ctx, req, func(text string) {
+	full, refused, err := t.chat.Chat(chatCtx, req, func(text string) {
 		if res.FirstText.IsZero() {
 			res.FirstText = time.Now()
 		}
 		split(filter.feed(text))
 	})
+	if res.Capped && ctx.Err() == nil {
+		log.Printf("answer capped after %d sentences / %d words", len(spoken), words)
+		err = nil // we stopped it on purpose
+		pending.Reset()
+	}
 	split(filter.flush())
 	if err == nil && (refused || len(spoken) == 0 && stripMarkers(pending.String()) == "") {
 		// A refused or empty answer must never end up in the history (an empty assistant turn
