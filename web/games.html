@@ -23,6 +23,9 @@
   .gchoice .l { font-size: 1.5rem; font-weight: 700; }
   .gchoice.right { border-color: var(--accent); box-shadow: 0 0 0 6px rgba(47,158,68,.25); }
   .gchoice.dim { opacity: .45; }
+  .gchoices.parent .gchoice { min-width: 0; min-height: 0; padding: 4px 12px; border-width: 2px; opacity: .6; }
+  .gchoices.parent .gchoice .e { font-size: 1.2rem; }
+  .gchoices.parent .gchoice .l { font-size: 1rem; font-weight: 400; }
   .gchoices.locked .gchoice { pointer-events: none; }
   .say { font-size: 1.4rem; padding: 12px 26px; border-radius: 20px; }
   .say.big-say { font-size: 2rem; padding: 18px 36px; background: var(--accent); color: #fff; border: none; }
@@ -207,6 +210,9 @@ async function next(fresh) {
   $("help").hidden = !current.speakOnly;
   $("say").classList.toggle("big-say", !!current.speakOnly);
   if (current.speakOnly && !hasMic()) { $("choices").hidden = false; $("help").hidden = true; } // tapping is the only way
+  // Repeating: no help button; "👍 Gesagt" is a small button for a parent who heard it.
+  if (current.parentConfirm) { $("help").hidden = true; $("choices").hidden = false; }
+  $("choices").classList.toggle("parent", !!current.parentConfirm);
   $("say").hidden = !(window.MediaRecorder && navigator.mediaDevices);
   const box = $("choices");
   box.innerHTML = "";
@@ -280,7 +286,7 @@ async function sayAnswer() {
           let sum = 0; for (const v of data) sum += (v - 128) * (v - 128);
           const t = performance.now();
           if (Math.sqrt(sum / data.length) > 6) { said = true; quiet = t; }
-          if ((said && t - quiet > 1800) || t - start > 8000 || (!said && t - start > 6000) || document.hidden || abortListening) {
+          if ((said && t - quiet > (current && current.parentConfirm ? 2500 : 1800)) || t - start > 8000 || (!said && t - start > 6000) || document.hidden || abortListening) {
             clearInterval(iv); resolve();
           }
         }, 50);
@@ -320,7 +326,7 @@ async function sayAnswer() {
   if (!res || current.key !== key) { box.classList.remove("locked"); return; }
   if (res.understood === false) {
     $("heard").textContent = res.heard ? "„" + res.heard + "“" : "";
-    showHelp(); // after a try, the written words help (errorless)
+    if (!current.parentConfirm) showHelp(); // after a try, the written words help (errorless)
     await play(res.audio);
     box.classList.remove("locked"); // tap instead
     return;
@@ -391,7 +397,7 @@ window.feedbackContext = () => ({
   screen: !$("play").hidden ? "Aufgabe" : !$("end").hidden ? "Ende der Runde" : "Auswahl",
   heard: $("heard").textContent,
 });
-$("again").onclick = () => { audioCtx(); if (current && !$("play").hidden) play(questionAudio || promptAudio); };
+$("again").onclick = () => { audioCtx(); if (listening) return; if (current && !$("play").hidden) play(questionAudio || promptAudio); };
 $("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
 
 (async () => {
