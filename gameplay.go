@@ -412,6 +412,9 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	// A speak-only task solved by tapping the help is "helped": friendly, but not yet solved,
 	// so it comes back soon to be said.
 	helped := t.SpeakOnly && !spoken && correct
+	if t.repeat && heard == "" {
+		helped = correct // "👍 Gesagt" is always a parent's tap, also without a microphone
+	}
 	reward := sess.reward
 	sess.current = nil
 	sess.lastMiss = !correct
@@ -452,9 +455,8 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 		p = "Super gesagt!"
 		text = p + " " + t.said
 		clips = []string{a.gameSay(r, u, voice, p).Audio, a.gameSay(r, u, voice, t.said).Audio}
-	} else if helped && t.repeat {
-		text = p // a parent confirmed it was said
-		clips = []string{a.gameSay(r, u, voice, p).Audio}
+	} else if helped && t.repeat { // a parent confirmed it was said: praise and the sentence again
+		clips = []string{a.gameSay(r, u, voice, p).Audio, a.gameSay(r, u, voice, t.said).Audio}
 	} else if helped {
 		// Model the word and invite saying it, without pressure.
 		invite := "Sag du mal: " + t.answer + "!"
@@ -567,6 +569,8 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	choices := append([]gameChoice(nil), t.Choices...)
 	repeat, sentence := t.repeat, t.said
+	t.tries++
+	tries := t.tries
 	a.games.mu.Unlock()
 
 	loc := localeFor(u.Lang)
@@ -578,7 +582,7 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 	ctx := withUsage(r.Context(), use)
 	hint := loc.STTHint + loc.GameAnswersHint + strings.Join(labels, ", ") + "."
 	if repeat {
-		hint = loc.STTHint + " Das Kind spricht nach: " + sentence
+		hint = loc.STTHint // never the sentence: on silence the model may write out its hint
 	}
 	heard, err := a.talk.stt.Transcribe(ctx, audio, hdr.Filename, loc, hint)
 	if err := a.db.addUsage(u.ID, dayKey(time.Now()), 0, use); err != nil {
@@ -589,7 +593,8 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	if repeat {
 		said, needed := repeatMatch(heard, sentence)
-		if needed > 0 && said == needed {
+		// The second try counts with one word missing: no endless "nochmal".
+		if repeatOK(said, needed) || tries >= 2 && needed >= 2 && said >= needed-1 {
 			a.answerTask(w, r, u, key, "ok", true, strings.TrimSpace(heard))
 			return
 		}

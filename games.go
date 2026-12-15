@@ -50,6 +50,8 @@ type gameTask struct {
 	// SpeakOnly tasks are answered by speaking; the choices are a help shown on request, and a
 	// tapped answer counts as "helped", not as solved.
 	SpeakOnly bool `json:"speakOnly,omitempty"`
+	// ParentConfirm: the only button is a small "👍 Gesagt" for a parent (repeating sentences).
+	ParentConfirm bool `json:"parentConfirm,omitempty"`
 	// Question is the part of a long prompt that 🔁 repeats (stories).
 	Question string       `json:"question,omitempty"`
 	Choices  []gameChoice `json:"choices"`
@@ -59,6 +61,7 @@ type gameTask struct {
 	minChoices int
 	// repeat tasks are answered by saying the sentence (said), checked word by word.
 	repeat bool
+	tries  int // spoken tries so far (repeat tasks)
 	// easyPrompt replaces Prompt for new and missed tasks ("Was kann man nicht essen?").
 	easyPrompt string
 	help       string // spoken help for speak-only tasks ("Ist das ein Hund oder eine Katze?")
