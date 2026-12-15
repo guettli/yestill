@@ -123,6 +123,22 @@ Die E2E-Tests starten den Server mit `FAKE_AI=1` und nutzen einen virtuellen
 Passkey-Authenticator und Chromes Fake-Mikrofon. CI führt beides für jeden PR aus; ein Merge
 auf `main` baut das Image `ghcr.io/guettli/yestill:v<Datum>`, Renovate in gitops rollt es aus.
 
+### Prompt prüfen (vor dem ersten echten Einsatz und nach jeder Prompt-Änderung)
+
+```bash
+ANTHROPIC_API_KEY=… go run . -eval
+```
+
+Schickt knapp 40 typische Kinder-Äußerungen (kurz, falsch ausgesprochen, mehrdeutig, Echolalie,
+alarmierend, harmlos-traurig, Halluzinationen der Spracherkennung, Eltern im Hintergrund,
+Prompt-Injection, Themenkarte, Tschüss …) je dreimal an das echte Modell und prüft
+die Regeln: Bild-Marker zuerst und sein Wort gesprochen, kurze Sätze, höchstens eine Frage und
+nie zweimal hintereinander, nie „falsch“, richtiges Wort vorsprechen („Dall“ → „Ball“), gültige
+Bildauswahl, Eltern-Hinweis genau dann, wenn er gebraucht wird, mit dem Rat an Mama oder Papa
+zuerst. Die Antworten im Wortlaut landen in `eval-<Zeit>.txt`. Kostet mit Opus etwa einen
+Euro. Geprüft wird die rohe Antwort des Modells; die Kürzung und der Ersatzsatz der App kommen
+danach noch dazu. Mit `CLAUDE_MODEL=claude-sonnet-5-5` lässt sich ein anderes Modell vergleichen.
+
 ### Sprachen
 
 Alles Sprachabhängige (Prompts, Themenkarten, Stimme, Meldungen) steckt in `lang.go`

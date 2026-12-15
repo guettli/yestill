@@ -94,6 +94,13 @@ func main() {
 	if loc, err := time.LoadLocation(env("TZ", "Europe/Berlin")); err == nil {
 		appLocation = loc
 	}
+	if len(os.Args) > 1 && os.Args[1] == "-eval" {
+		// Check the prompt against the real model (see eval.go).
+		if err := runEval(cfg, 3, os.Stdout, "."); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	talk, err := newTalkerFromConfig(cfg)
 	if err != nil {
 		log.Fatal(err)
