@@ -22,14 +22,16 @@
   <div class="topbar noprint">
     <a href="/admin.html"><button>Zurück</button></a>
     <span class="row">
-      <label class="muted">Tage <select id="days"><option>7</option><option>14</option><option>30</option></select></label>
+      <label class="muted">Tage <select id="days"><option>7</option><option>14</option><option>30</option><option>90</option></select></label>
       <button onclick="print()">Drucken / PDF</button>
       <a id="csv"><button>CSV</button></a>
     </span>
   </div>
   <h1 id="title">Bericht</h1>
-  <p class="muted">Automatisch aus der Spracherkennung erstellt: Wörter werden gezählt, nicht Morpheme. Erkennungsfehler sind möglich.
-    Gedacht als Gesprächsgrundlage für Eltern und Logopädie, nicht als Test.</p>
+  <p class="muted">Automatisch aus der Spracherkennung erstellt. Die Spracherkennung glättet Aussprache und Grammatik oft zur
+    Erwachsenensprache: Zitate zeigen, was erkannt wurde, nicht genau, wie es klang. Zielwort-Treffer und Länge sind deshalb eher
+    zu hoch. Gezählt werden Wörter, nicht Morpheme; Äußerungen über 12 Wörter (vermutlich Erwachsene oder Erkennungsfehler)
+    zählen nicht mit. Gesprächsgrundlage für Eltern und Logopädie, kein Test und kein Ersatz für eine Spontansprachprobe.</p>
   <div id="out"></div>
   <p id="err" class="error"></p>
 </main>
@@ -37,46 +39,56 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get("user");
+if (!/^\d+$/.test(id || "")) document.body.textContent = "Ungültiger Link.";
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const day = (d) => new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
 
 async function load() {
   const days = $("days").value;
-  $("csv").href = `/api/admin/users/${id}/report?days=${days}&format=csv`;
+  $("csv").href = `/api/admin/users/${encodeURIComponent(id)}/report?days=${days}&format=csv`;
   let rep;
-  try { rep = await api(`/api/admin/users/${id}/report?days=${days}`); } catch (e) { $("err").textContent = e.message; return; }
+  try { rep = await api(`/api/admin/users/${encodeURIComponent(id)}/report?days=${days}`); } catch (e) { $("err").textContent = e.message; return; }
   $("title").textContent = `Bericht für ${rep.name} – letzte ${days} Tage`;
   const out = $("out");
   out.innerHTML = "";
-  if (rep.targetWords.length) out.appendChild(el("p", "Zielwörter: " + rep.targetWords.join(", ")));
-  if (!rep.days.length) { out.appendChild(el("p", "In diesem Zeitraum gab es keine Gespräche.", "muted")); return; }
+  const targets = rep.targetWords || [];
+  const dayList = rep.days || [];
+  if (targets.length) out.appendChild(el("p", "Zielwörter: " + targets.join(", ")));
+  if (!dayList.some((d) => d.said || d.tapped)) { out.appendChild(el("p", "In diesem Zeitraum gab es keine Gespräche.", "muted")); return; }
+  const num = (x) => x.toFixed(1).replace(".", ",");
 
   const t = el("table");
-  t.innerHTML = "<tr><th>Tag</th><th>Gesprochen</th><th>Getippt</th><th>Nicht verstanden</th><th>Typische Länge (Wörter)</th><th>Zielwörter selbst gesagt</th></tr>";
-  for (const d of rep.days) {
+  t.innerHTML = "<tr><th>Tag</th><th>Gesagt</th><th>Verstanden</th><th>Getippt</th><th>Typische Länge (Wörter)</th><th>Zielwörter spontan</th><th>Zielwörter nachgesprochen</th></tr>";
+  for (const d of dayList) {
     const tr = el("tr");
-    for (const v of [day(d.day), d.spoken, d.tapped, d.unclear, d.medianWords ? d.medianWords.toFixed(1).replace(".", ",") : "–", (d.targetHits || []).join(", ") || "–"]) tr.appendChild(el("td", String(v)));
+    const share = d.said ? ` (${Math.round(100 * d.understood / d.said)} %)` : "";
+    const len = d.medianN >= 5 ? num(d.medianWords) : d.medianN ? `${num(d.medianWords)} (nur ${d.medianN})` : "–";
+    for (const v of [day(d.day), d.said || "–", d.said ? d.understood + share : "–", d.tapped || "–", len,
+      d.spontaneous.join(", ") || "–", d.repeated.join(", ") || "–"]) tr.appendChild(el("td", String(v)));
     t.appendChild(tr);
   }
   out.appendChild(t);
 
-  for (const d of rep.days) {
+  for (const d of dayList) {
+    if (!d.said && !d.tapped && !d.parentNote) continue;
     const c = el("div", undefined, "card");
     c.appendChild(el("h2", day(d.day)));
-    if (d.parentNotes && d.parentNotes.length) for (const n of d.parentNotes) c.appendChild(el("p", n));
+    if (d.parentNote) c.appendChild(el("p", "Notiz der Eltern: " + d.parentNote));
+    for (const n of d.aiSummaries) c.appendChild(el("p", "Zusammenfassung der KI: " + n, "muted"));
+    if (d.wordsFromChat.length) c.appendChild(el("p", "Wörter aus dem Gespräch (laut KI): " + d.wordsFromChat.join(", "), "muted"));
     if (d.longest && d.longest.length) {
-      c.appendChild(el("h3", "Längste Äußerungen (wörtlich laut Spracherkennung)"));
+      c.appendChild(el("h3", "Längste Äußerungen (wie erkannt)"));
       const ul = el("ul");
       for (const s of d.longest) ul.appendChild(el("li", "„" + s + "“", "quote"));
       c.appendChild(ul);
     }
-    if (d.unclears && d.unclears.length) {
+    if (d.unclears.length) {
       c.appendChild(el("h3", "Nicht verstanden"));
       const ul = el("ul");
       for (const s of d.unclears) ul.appendChild(el("li", "„" + s + "“", "quote"));
       c.appendChild(ul);
     }
-    if (d.latencyP90) c.appendChild(el("p", `Zeit bis zur Antwort: meist ${d.latencyP50.toFixed(1).replace(".", ",")} s, langsamste ${d.latencyP90.toFixed(1).replace(".", ",")} s` + (d.latencyP90 > 4 ? " ⚠" : ""), "muted"));
+    if (d.latencyP90) c.appendChild(el("p", `Technik: Zeit bis zur Antwort meist ${num(d.latencyP50)} s, langsamste ${num(d.latencyP90)} s`, "muted noprint"));
     out.appendChild(c);
   }
 }

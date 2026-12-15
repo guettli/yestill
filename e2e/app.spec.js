@@ -165,7 +165,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   const report = await adminCtx.newPage();
   await report.goto("/report.html?user=2");
   await expect(report.locator("#title")).toContainText("Bericht für Till");
-  await expect(report.locator("table tr")).toHaveCount(2); // header + today
+  await expect(report.locator("table tr")).toHaveCount(8); // header + every day of the week
   await expect(report.locator(".quote").first()).toBeVisible();
   await report.close();
 

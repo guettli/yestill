@@ -1083,37 +1083,76 @@ func TestReport(t *testing.T) {
 	a := testApp(t)
 	_, adminCookie := newUser(t, a, "papa")
 	kid, _ := newUser(t, a, "kid")
-	_ = a.db.updateUser(kid.ID, userUpdate{TargetWords: ptr("Ball\nSchuhe anziehen")})
+	_ = a.db.updateUser(kid.ID, userUpdate{TargetWords: ptr("Ball\nSchuhe anziehen\nEi")})
 	add := func(role, text string, lat time.Duration) {
 		if err := a.db.addTranscript(kid.ID, role, text, lat); err != nil {
 			t.Fatal(err)
 		}
 	}
-	add("user", "Ich hab Balls", 0)
-	add("assistant", "Oh, Bälle!", 1200*time.Millisecond)
-	add("user", "Schuhe anziehen jetzt", 0)
+	add("user", "Ich hab Bälle", 0) // spontaneous (umlaut plural)
+	add("assistant", "Oh, Bälle! Schuhe anziehen?", 1200*time.Millisecond)
+	add("user", "Schuhe anziehen jetzt", 0) // repeated right after hearing it
 	add("assistant", "Ja!", 3*time.Second)
+	add("user", "eine Banane", 0) // "Ei" must not match "eine"
+	add("tap", "👋 Hallo", 0)      // topic card: not a picture tap
 	add("tap", "Hunde", 0)
 	add("user", "dafe", 0)
 	_ = a.db.markLastUtteranceUnclear(kid.ID)
-	rec := do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/admin/users/2/report", nil), adminCookie)
+	add("user", "Untertitel im Auftrag des ZDF für funk und die ARD und noch mehr", 0) // adult or error
+	_ = a.db.setDayNote(kid.ID, dayKey(time.Now()), "Zoo mit Oma")
+
+	rec := do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/admin/users/2/report?days=3", nil), adminCookie)
 	var rep struct {
 		Days []dayReport `json:"days"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil || len(rep.Days) != 1 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil || len(rep.Days) != 3 {
 		t.Fatalf("report: %s %v", rec.Body, err)
 	}
 	d := rep.Days[0]
-	if d.Spoken != 2 || d.Tapped != 1 || d.Unclear != 1 || d.MedianWords != 3 ||
-		strings.Join(d.TargetHits, ",") != "Ball,Schuhe anziehen" || d.Longest[0] != "Ich hab Balls" && d.Longest[0] != "Schuhe anziehen jetzt" ||
-		d.LatencyP90 != 3 || d.Unclears[0] != "dafe" {
+	if d.Said != 5 || d.Understood != 4 || d.Tapped != 1 || d.MedianN != 3 || d.MedianWords != 3 ||
+		strings.Join(d.Spontaneous, ",") != "Ball" || strings.Join(d.Repeated, ",") != "Schuhe anziehen" ||
+		d.LatencyP90 != 3 || d.Unclears[0] != "dafe" || d.ParentNote != "Zoo mit Oma" || contains(d.Longest, "Untertitel im Auftrag des ZDF für funk und die ARD und noch mehr") {
 		t.Fatalf("day: %+v", d)
 	}
+	if rep.Days[1].Said != 0 || rep.Days[1].Longest == nil {
+		t.Fatalf("empty day: %+v", rep.Days[1])
+	}
 	rec = do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/admin/users/2/report?format=csv", nil), adminCookie)
-	if !strings.HasPrefix(rec.Body.String(), "Tag,Gesprochen") || !strings.Contains(rec.Body.String(), "Schuhe anziehen") {
+	if !strings.HasPrefix(rec.Body.String(), "\xEF\xBB\xBFTag;Gesagt") || !strings.Contains(rec.Body.String(), "Schuhe anziehen") {
 		t.Fatalf("csv: %s", rec.Body)
 	}
-	if got := csvSafe("=HYPERLINK()"); got != "'=HYPERLINK()" {
-		t.Fatalf("csvSafe: %q", got)
+	for in, want := range map[string]string{"=HYPERLINK()": "'=HYPERLINK()", " =1+1": "' =1+1", "Ball": "Ball"} {
+		if got := csvSafe(in); got != want {
+			t.Errorf("csvSafe(%q) = %q", in, got)
+		}
+	}
+}
+
+func TestReportWithoutTargetsOrTalk(t *testing.T) {
+	a := testApp(t)
+	_, adminCookie := newUser(t, a, "papa")
+	newUser(t, a, "kid")
+	body := do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/admin/users/2/report", nil), adminCookie).Body.String()
+	if strings.Contains(body, "null") || !strings.Contains(body, `"targetWords":[]`) {
+		t.Fatalf("no nulls expected: %s", body)
+	}
+}
+
+func TestSaysWord(t *testing.T) {
+	for _, c := range []struct {
+		utterance, target string
+		want              bool
+	}{
+		{"Ich hab Bälle", "Ball", true},
+		{"zwei Balls", "Ball", true},
+		{"ein Ballon", "Ball", false},
+		{"eine Banane", "Ei", false},
+		{"ein Ei!", "Ei", true},
+		{"Schuhe jetzt anziehen", "Schuhe anziehen", false},
+		{"Schuhe anziehen", "schuhe anziehen", true},
+	} {
+		if got := saysWord(c.utterance, c.target); got != c.want {
+			t.Errorf("saysWord(%q, %q) = %v", c.utterance, c.target, got)
+		}
 	}
 }
