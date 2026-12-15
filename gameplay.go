@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -330,6 +332,12 @@ func (a *app) gameAnswer(w http.ResponseWriter, r *http.Request, u *user) {
 		httpError(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	a.answerTask(w, r, u, req.Key, req.Choice, false)
+}
+
+// answerTask records the child's answer (tapped, or spoken and recognised) and returns feedback.
+func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, choice string, spoken bool) {
+	req := struct{ Key, Choice string }{key, choice}
 	sess := a.games.session(u.ID)
 	a.games.mu.Lock()
 	t := sess.current
@@ -350,7 +358,11 @@ func (a *app) gameAnswer(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	a.games.mu.Unlock()
 
-	if err := a.db.recordAnswer(u.ID, *t, req.Choice, correct, reward, time.Now()); err != nil {
+	logged := req.Choice
+	if spoken {
+		logged = "🎤 " + logged
+	}
+	if err := a.db.recordAnswer(u.ID, *t, logged, correct, reward, time.Now()); err != nil {
 		log.Printf("game: %v", err)
 	}
 	// Always positive. Right: praise, then the answer as a sentence. Not right: "Schau mal: …"
@@ -360,7 +372,12 @@ func (a *app) gameAnswer(w http.ResponseWriter, r *http.Request, u *user) {
 	p := praise[rand.IntN(len(praise))]
 	var clips []string
 	text := p + " " + t.said
-	if correct {
+	if correct && spoken {
+		// Saying it is the real goal: extra praise for speaking.
+		p = "Super gesagt!"
+		text = p + " " + t.said
+		clips = []string{a.gameSay(r, u, voice, p).Audio, a.gameSay(r, u, voice, t.said).Audio}
+	} else if correct {
 		clips = []string{a.gameSay(r, u, voice, p).Audio, a.gameSay(r, u, voice, t.said).Audio}
 	} else {
 		text = "Schau mal: " + t.said
@@ -435,4 +452,84 @@ func (a *app) adminGameProgress(w http.ResponseWriter, r *http.Request, _ *user)
 		out = append(out, r)
 	}
 	writeJSON(w, out)
+}
+
+// gameSpoken takes a spoken answer: speech recognition, then matching against the choices.
+// If it is not clear which choice was meant, nothing is recorded and the child may tap instead.
+func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
+	r.Body = http.MaxBytesReader(w, r.Body, 15<<20)
+	if err := r.ParseMultipartForm(16 << 20); err != nil {
+		httpError(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	key := r.FormValue("key")
+	file, hdr, err := r.FormFile("audio")
+	if err != nil {
+		httpError(w, "audio missing", http.StatusBadRequest)
+		return
+	}
+	audio, err := io.ReadAll(file)
+	file.Close()
+	if err != nil {
+		httpError(w, "audio unreadable", http.StatusBadRequest)
+		return
+	}
+	sess := a.games.session(u.ID)
+	a.games.mu.Lock()
+	t := sess.current
+	if t == nil || t.Key != key {
+		a.games.mu.Unlock()
+		httpError(w, "no such task", http.StatusConflict)
+		return
+	}
+	choices := append([]gameChoice(nil), t.Choices...)
+	a.games.mu.Unlock()
+
+	loc := localeFor(u.Lang)
+	var labels []string
+	for _, c := range choices {
+		labels = append(labels, c.Label)
+	}
+	use := &usage{}
+	ctx := withUsage(r.Context(), use)
+	heard, err := a.talk.stt.Transcribe(ctx, audio, hdr.Filename, loc, loc.STTHint+" Mögliche Antworten: "+strings.Join(labels, ", ")+".")
+	if err := a.db.addUsage(u.ID, dayKey(time.Now()), 0, use); err != nil {
+		log.Printf("usage: %v", err)
+	}
+	if err != nil {
+		log.Printf("game stt: %v", err)
+	}
+	if id, ok := matchSpokenChoice(heard, choices); ok {
+		a.answerTask(w, r, u, key, id, true)
+		return
+	}
+	// Not clear: no judgement, just a gentle hint to tap.
+	writeJSON(w, map[string]any{"understood": false, "heard": strings.TrimSpace(heard),
+		"audio": a.gameSay(r, u, loc.voice(u.Tempo), "Zeig es mir, tipp auf das Bild!").Audio})
+}
+
+// matchSpokenChoice returns the choice the utterance names, if exactly one matches.
+func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
+	heard = strings.TrimSpace(heard)
+	if heard == "" {
+		return "", false
+	}
+	found := ""
+	for _, c := range choices {
+		names := []string{c.Label, c.ID, strings.TrimSuffix(c.Label, " Uhr")} // "drei" for "drei Uhr"
+		for i, w := range numberWords { // "3" <-> "drei"
+			if c.Label == strconv.Itoa(i) {
+				names = append(names, w)
+			}
+		}
+		for _, n := range names {
+			if n != "" && saysWord(heard, n) {
+				if found != "" && found != c.ID {
+					return "", false // several choices named: not clear
+				}
+				found = c.ID
+			}
+		}
+	}
+	return found, found != ""
 }

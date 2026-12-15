@@ -24,6 +24,8 @@
   .gchoice.right { border-color: var(--accent); box-shadow: 0 0 0 6px rgba(47,158,68,.25); }
   .gchoice.dim { opacity: .45; }
   .gchoices.locked .gchoice { pointer-events: none; }
+  .say { font-size: 1.4rem; padding: 12px 26px; border-radius: 20px; }
+  .say.listening { background: var(--listen); color: #fff; border-color: var(--listen); }
   .count-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .count-item { font-size: min(14vw, 64px); background: none; border: 3px solid transparent; border-radius: 16px; padding: 2px 8px; }
   .count-item.counted { border-color: var(--accent); }
@@ -54,6 +56,8 @@
     <div id="visual"></div>
     <div class="prompt" id="prompt"></div>
     <div class="gchoices" id="choices"></div>
+    <button id="say" class="say" hidden>🎤 Sag es!</button>
+    <div id="heard" class="muted"></div>
     <div id="star" class="big" hidden>⭐</div>
   </section>
 
@@ -190,6 +194,8 @@ async function next(fresh) {
   else if (current.count) v.appendChild(countGrid(current.count));
   else if (current.big) { const b = document.createElement("div"); b.className = "big"; b.textContent = current.big; v.appendChild(b); }
   $("prompt").textContent = current.prompt;
+  $("heard").textContent = "";
+  $("say").hidden = !(window.MediaRecorder && navigator.mediaDevices);
   const box = $("choices");
   box.innerHTML = "";
   box.classList.add("locked"); // first listen, then choose
@@ -224,6 +230,75 @@ async function choose(id, btn) {
     next(false);
     return;
   }
+  await showResult(res);
+}
+
+// ---- answering by speaking: optional, the pictures always stay tappable
+let rec = null;
+async function sayAnswer() {
+  const box = $("choices");
+  if (box.classList.contains("locked") || rec) return;
+  audioCtx();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch { $("say").hidden = true; return; }
+  const chunks = [];
+  const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
+  rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  $("say").classList.add("listening");
+  $("say").textContent = "👂 Ich höre …";
+  // Stop after a pause, or at the latest after 8 s.
+  const an = ctx.createAnalyser(); an.fftSize = 1024;
+  const src = ctx.createMediaStreamSource(stream); src.connect(an);
+  const data = new Uint8Array(an.fftSize);
+  let heard = false, quiet = performance.now();
+  const start = performance.now();
+  const stopAt = await new Promise((resolve) => {
+    const tick = () => {
+      an.getByteTimeDomainData(data);
+      let sum = 0; for (const v of data) sum += (v - 128) * (v - 128);
+      const t = performance.now();
+      if (Math.sqrt(sum / data.length) > 8) { heard = true; quiet = t; }
+      if ((heard && t - quiet > 1800) || t - start > 8000 || (!heard && t - start > 6000)) { resolve(heard); return; }
+      requestAnimationFrame(tick);
+    };
+    rec.start();
+    requestAnimationFrame(tick);
+  });
+  const done = new Promise((r) => { rec.onstop = r; });
+  rec.stop();
+  await done;
+  src.disconnect();
+  stream.getTracks().forEach((t) => t.stop());
+  $("say").classList.remove("listening");
+  $("say").textContent = "🎤 Sag es!";
+  const r = rec; rec = null;
+  if (!stopAt) return; // nothing said: no pressure
+  box.classList.add("locked");
+  const fd = new FormData();
+  fd.append("key", current.key);
+  const type = r.mimeType || "audio/webm";
+  fd.append("audio", new Blob(chunks, { type }), "say." + (type.includes("mp4") ? "mp4" : "webm"));
+  let res;
+  try {
+    const resp = await fetch("/api/game/spoken", { method: "POST", body: fd });
+    if (resp.status === 409) { next(false); return; }
+    res = await resp.json();
+  } catch { box.classList.remove("locked"); return; }
+  if (res.understood === false) {
+    $("heard").textContent = res.heard ? "„" + res.heard + "“" : "";
+    await play(res.audio);
+    box.classList.remove("locked"); // tap instead
+    return;
+  }
+  await showResult(res);
+}
+
+async function showResult(res) {
+  const box = $("choices");
+  $("heard").textContent = "";
   for (const b of box.children) {
     if (b.dataset.id === res.answer) b.classList.add("right");
     else b.classList.add("dim");
@@ -266,6 +341,7 @@ function finish() {
 }
 
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
+$("say").onclick = sayAnswer;
 $("again").onclick = () => { audioCtx(); if (current && !$("play").hidden) play(questionAudio || promptAudio); };
 $("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
 

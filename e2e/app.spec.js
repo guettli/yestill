@@ -192,6 +192,11 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await kid.goto("/games.html");
   await kid.locator(".topic", { hasText: "Uhr" }).click();
   await expect(kid.locator("svg.clock")).toBeVisible();
+  // Saying something that is not one of the answers: a gentle hint, the pictures stay.
+  await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });
+  await kid.click("#say");
+  await expect(kid.locator("#heard")).toContainText("Dall", { timeout: 15_000 });
+  await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });
   // Tap the first picture; after a miss, tap the highlighted right one (errorless learning).
   for (let i = 0; i < 8 && !(await kid.locator("#end").isVisible()); i++) {
     await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });

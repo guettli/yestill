@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -214,5 +217,70 @@ func TestMoreGamesReadWell(t *testing.T) {
 	}
 	if task, _ := buildTask("zaehlen:1:2:Ente", now); task.Count == nil || task.Count.N != 2 || task.Choices[1].Emoji != "●●●●" {
 		t.Errorf("counting: %+v / far distractor first: %+v", task.Count, task.Choices)
+	}
+}
+
+func TestMatchSpokenChoice(t *testing.T) {
+	cs := []gameChoice{{ID: "drei", Label: "3"}, {ID: "vier", Label: "4"}}
+	for heard, want := range map[string]string{"drei": "drei", "Das sind 4.": "vier", "Drei!": "drei", "fünf": "", "": "", "drei oder vier": ""} {
+		got, ok := matchSpokenChoice(heard, cs)
+		if got != want || ok != (want != "") {
+			t.Errorf("%q: %q %v", heard, got, ok)
+		}
+	}
+	clock := []gameChoice{{ID: "drei Uhr", Label: "drei Uhr"}, {ID: "fünf Uhr", Label: "fünf Uhr"}}
+	if got, _ := matchSpokenChoice("drei", clock); got != "drei Uhr" {
+		t.Errorf("clock without 'Uhr': %q", got)
+	}
+	half := []gameChoice{{ID: "halb vier", Label: "halb vier"}, {ID: "halb drei", Label: "halb drei"}}
+	if got, _ := matchSpokenChoice("halb vier", half); got != "halb vier" {
+		t.Errorf("half: %q", got)
+	}
+	animals := []gameChoice{{ID: "Hund", Label: "Hund"}, {ID: "Katze", Label: "Katze"}}
+	if got, _ := matchSpokenChoice("Hunde", animals); got != "Hund" {
+		t.Errorf("plural: %q", got)
+	}
+}
+
+type fixedSTT struct {
+	fakeAI
+	text string
+}
+
+func (f *fixedSTT) Transcribe(ctx context.Context, audio []byte, filename string, loc *locale, hint string) (string, error) {
+	return f.text, nil
+}
+
+func TestSpokenGameAnswer(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	h := a.routes()
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?skill=hoeren", nil), c)
+	var n map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &n)
+	key := n["task"].(map[string]any)["key"].(string)
+	answer := a.games.session(1).current.answer
+	spoken := func(text string) map[string]any {
+		a.talk.stt = &fixedSTT{text: text}
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		_ = mw.WriteField("key", key)
+		fw, _ := mw.CreateFormFile("audio", "a.webm")
+		_, _ = fw.Write([]byte("x"))
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/game/spoken", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		var out map[string]any
+		_ = json.Unmarshal(do(t, h, req, c).Body.Bytes(), &out)
+		return out
+	}
+	// Not understood: a gentle hint, nothing recorded, the task stays open.
+	if out := spoken("ähm"); out["understood"] != false {
+		t.Fatalf("unclear: %v", out["text"])
+	}
+	// Said the right word: extra praise for speaking.
+	out := spoken("Das ist " + answer)
+	if out["correct"] != true || !strings.HasPrefix(out["text"].(string), "Super gesagt!") {
+		t.Fatalf("spoken right: correct=%v text=%v", out["correct"], out["text"])
 	}
 }
