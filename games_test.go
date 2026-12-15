@@ -483,3 +483,52 @@ func TestSpeakOnlyIsLimitedInMixedRounds(t *testing.T) {
 		}
 	}
 }
+
+func TestOddOneOut(t *testing.T) {
+	for _, c := range categories {
+		for _, o := range c.Others {
+			task, ok := buildTask(cardKey("zusammen", 2, c.ID+":"+o.Word), time.Now())
+			if !ok || task.Prompt != "Was passt nicht dazu?" || task.answer != o.Word || len(task.Choices) != 4 {
+				t.Fatalf("%s/%s: %+v", c.ID, o.Word, task)
+			}
+			for _, ch := range task.Choices[1:] {
+				for _, x := range c.Others {
+					if ch.ID == x.Word {
+						t.Fatalf("%s: two odd ones: %v", c.ID, task.Choices)
+					}
+				}
+			}
+			if kept := fewerChoices(task.Choices, task.answer, max(2, task.minChoices)); len(kept) != 4 {
+				t.Fatalf("new odd-one-out keeps all pictures: %v", kept)
+			}
+			if task.easyPrompt != c.Not || c.Not == "" {
+				t.Fatalf("easy prompt: %q", task.easyPrompt)
+			}
+		}
+	}
+	task, _ := buildTask("zusammen:2:essen:Schuh", time.Now())
+	if task.said != "Der Schuh passt nicht. Die anderen kann man essen." {
+		t.Errorf("said: %q", task.said)
+	}
+}
+
+func TestOddOneOutOnlyForKnownCategories(t *testing.T) {
+	now := time.Now()
+	var cards []gameCard
+	// All level-1 cards seen, "essen" well known: level 2 is open, but only for "essen".
+	for _, c := range categories {
+		for _, m := range c.Members {
+			box := 2
+			if c.ID == "essen" {
+				box = 3
+			}
+			cards = append(cards, gameCard{Key: cardKey("zusammen", 1, c.ID+":"+m.Word), Skill: "zusammen", Level: 1, Box: box, Due: now.Add(time.Hour)})
+		}
+	}
+	for range 30 {
+		k := chooseNext(&gameSession{}, cards, now, "zusammen", false)
+		if strings.HasPrefix(k, "zusammen:2:") && !strings.HasPrefix(k, "zusammen:2:essen:") {
+			t.Fatalf("odd one out for an unknown category: %s", k)
+		}
+	}
+}

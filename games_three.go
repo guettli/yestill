@@ -42,23 +42,25 @@ var animalSounds = []animalSound{
 
 type category struct {
 	ID, Question string
+	Rest         string // "what does not fit": what the others have in common
+	Not          string // "what does not fit", the easy question
 	Members      []noun // fit
 	Others       []noun // do not fit
 }
 
 var categories = []category{
-	{"essen", "Was kann man essen?",
+	{"essen", "Was kann man essen?", "Die anderen kann man essen.", "Was kann man nicht essen?",
 		[]noun{{"Banane", "🍌", "die"}, {"Apfel", "🍎", "der"}, {"Brot", "🍞", "das"}, {"Käse", "🧀", "der"}},
 		[]noun{{"Schuh", "👟", "der"}, {"Auto", "🚗", "das"}, {"Stuhl", "🪑", "der"}, {"Buch", "📖", "das"}}},
-	{"anziehen", "Was kann man anziehen?",
+	{"anziehen", "Was kann man anziehen?", "Die anderen kann man anziehen.", "Was kann man nicht anziehen?",
 		[]noun{{"Jacke", "🧥", "die"}, {"Schuh", "👟", "der"}, {"Handschuh", "🧤", "der"}, {"Socke", "🧦", "die"}},
 		[]noun{{"Banane", "🍌", "die"}, {"Ball", "⚽", "der"}, {"Bett", "🛏️", "das"}, {"Löffel", "🥄", "der"}}},
-	{"tier", "Was ist ein Tier?",
-		[]noun{{"Hund", "🐶", "der"}, {"Katze", "🐱", "die"}, {"Pferd", "🐴", "das"}, {"Fisch", "🐟", "der"}},
+	{"tier", "Was ist ein Tier?", "Die anderen sind Tiere.", "Was ist kein Tier?",
+		[]noun{{"Hund", "🐶", "der"}, {"Katze", "🐱", "die"}, {"Pferd", "🐴", "das"}, {"Kuh", "🐄", "die"}},
 		[]noun{{"Haus", "🏠", "das"}, {"Apfel", "🍎", "der"}, {"Ball", "⚽", "der"}, {"Uhr", "⏰", "die"}}},
-	{"fahren", "Womit kann man fahren?",
+	{"fahren", "Womit kann man fahren?", "Mit den anderen kann man fahren.", "Womit kann man nicht fahren?",
 		[]noun{{"Bus", "🚌", "der"}, {"Fahrrad", "🚲", "das"}, {"Auto", "🚗", "das"}, {"Zug", "🚆", "der"}},
-		[]noun{{"Baum", "🌳", "der"}, {"Kuchen", "🍰", "der"}, {"Hose", "👖", "die"}, {"Hund", "🐶", "der"}}},
+		[]noun{{"Baum", "🌳", "der"}, {"Kuchen", "🍰", "der"}, {"Hose", "👖", "die"}, {"Löffel", "🥄", "der"}}},
 }
 
 // indefinite returns "ein Hund", "eine Katze".
@@ -150,11 +152,28 @@ func init() {
 			},
 		},
 		&gameSkill{
-			ID: "zusammen", Emoji: "🧺", Label: "Was passt?", Levels: 1,
+			ID: "zusammen", Emoji: "🧺", Label: "Was passt?", Levels: 2,
+			// "What does not fit" only for categories the child already knows.
+			ready: func(level int, item string, cards []gameCard) bool {
+				if level == 1 {
+					return true
+				}
+				catID, _, _ := strings.Cut(item, ":")
+				for _, c := range cards {
+					if c.Level == 1 && c.Box >= 3 && strings.HasPrefix(c.Key, "zusammen:1:"+catID+":") {
+						return true
+					}
+				}
+				return false
+			},
 			items: func(level int) []string {
 				var out []string
 				for _, c := range categories {
-					for _, m := range c.Members {
+					list := c.Members
+					if level == 2 {
+						list = c.Others
+					}
+					for _, m := range list {
 						out = append(out, c.ID+":"+m.Word)
 					}
 				}
@@ -167,6 +186,9 @@ func init() {
 					if x.ID == catID {
 						c = x
 					}
+				}
+				if level == 2 {
+					return oddOneOut(c, word)
 				}
 				m := c.Members[0]
 				for _, x := range c.Members {
@@ -297,4 +319,23 @@ func nounIn(ns []noun, word string) noun {
 		}
 	}
 	return ns[0]
+}
+
+// oddOneOut: three things that belong together and one that does not ("Was passt nicht dazu?").
+// New and missed tasks ask the easier "Was kann man nicht essen?".
+func oddOneOut(c category, word string) gameTask {
+	odd := c.Others[0]
+	for _, x := range c.Others {
+		if x.Word == word {
+			odd = x
+		}
+	}
+	cs := []gameChoice{{ID: odd.Word, Label: odd.Word, Emoji: odd.Emoji}}
+	for _, i := range rand.Perm(len(c.Members))[:3] {
+		m := c.Members[i]
+		cs = append(cs, gameChoice{ID: m.Word, Label: m.Word, Emoji: m.Emoji})
+	}
+	the := strings.ToUpper(odd.Article[:1]) + odd.Article[1:] + " " + odd.Word
+	return gameTask{Prompt: "Was passt nicht dazu?", easyPrompt: c.Not, Choices: cs, answer: odd.Word, minChoices: 4,
+		said: the + " passt nicht. " + c.Rest}
 }

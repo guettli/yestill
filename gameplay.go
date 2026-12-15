@@ -163,14 +163,14 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string,
 	recent := func(k string) bool { return contains(sess.recent, k) }
 
 	if sess.lastMiss {
-		// Success first: the best known card (highest box, fewest misses, lowest level).
+		// Success first: the best known card (lowest level, highest box, fewest misses).
 		var best *gameCard
 		for i, c := range cards {
 			if !inSkills(c) || c.Box < 2 || recent(c.Key) || speakOnly(c.Skill) {
 				continue
 			}
-			if best == nil || c.Box > best.Box || c.Box == best.Box && (c.Lapses < best.Lapses ||
-				c.Lapses == best.Lapses && c.Level < best.Level) {
+			if best == nil || c.Level < best.Level || c.Level == best.Level && (c.Box > best.Box ||
+				c.Box == best.Box && c.Lapses < best.Lapses) {
 				best = &cards[i]
 			}
 		}
@@ -215,15 +215,17 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string,
 		if level > 1 && rand.IntN(10) < 3 {
 			level = 1 + rand.IntN(level-1) // sometimes new items of an easier level: variety
 		}
-		var fresh []string
-		for _, it := range s.items(level) {
-			k := cardKey(s.ID, level, it)
-			if !have[k] && !recent(k) {
-				fresh = append(fresh, k)
+		for l := level; l >= 1; l-- { // nothing new (or not ready) on this level: an easier one
+			var fresh []string
+			for _, it := range s.items(l) {
+				k := cardKey(s.ID, l, it)
+				if !have[k] && !recent(k) && (s.ready == nil || s.ready(l, it, cards)) {
+					fresh = append(fresh, k)
+				}
 			}
-		}
-		if len(fresh) > 0 {
-			return fresh[rand.IntN(len(fresh))]
+			if len(fresh) > 0 {
+				return fresh[rand.IntN(len(fresh))]
+			}
 		}
 	}
 
@@ -321,8 +323,11 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 			box = c.Box
 		}
 	}
+	if box <= 1 && t.easyPrompt != "" {
+		t.Prompt = t.easyPrompt
+	}
 	if box <= 1 {
-		t.Choices = twoChoices(t.Choices, t.answer) // new or missed tasks: easier with two pictures
+		t.Choices = fewerChoices(t.Choices, t.answer, max(2, t.minChoices)) // new or missed tasks: easier with fewer pictures
 	}
 	t.Choices = shuffled(t.Choices)
 	sess.current = &t
@@ -347,19 +352,21 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	writeJSON(w, out)
 }
 
-// twoChoices keeps the right answer and one other choice, in the original order.
-func twoChoices(cs []gameChoice, answer string) []gameChoice {
-	if len(cs) <= 2 {
+// fewerChoices keeps the right answer and n-1 other choices, in the original order.
+func fewerChoices(cs []gameChoice, answer string, n int) []gameChoice {
+	if len(cs) <= n {
 		return cs
 	}
 	var out []gameChoice
-	other := false
+	others := 0
 	for _, c := range cs {
 		if c.ID == answer {
 			out = append(out, c)
-		} else if !other {
+			continue
+		}
+		if others < n-1 {
 			out = append(out, c)
-			other = true
+			others++
 		}
 	}
 	return out
