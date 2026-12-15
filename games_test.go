@@ -23,7 +23,7 @@ func TestEveryTaskIsValid(t *testing.T) {
 			for _, it := range items {
 				for range 5 { // distractors are random
 					task, ok := buildTask(cardKey(s.ID, level, it), now)
-					if !ok || task.Prompt == "" || task.said == "" || len(task.Choices) < 2 {
+					if !ok || task.Prompt == "" || task.said == "" || len(task.Choices) < 2 && !task.repeat {
 						t.Fatalf("%s/%d/%s: %+v", s.ID, level, it, task)
 					}
 					found, ids := 0, map[string]bool{}
@@ -529,6 +529,39 @@ func TestOddOneOutOnlyForKnownCategories(t *testing.T) {
 		k := chooseNext(&gameSession{}, cards, now, "zusammen", false)
 		if strings.HasPrefix(k, "zusammen:2:") && !strings.HasPrefix(k, "zusammen:2:essen:") {
 			t.Fatalf("odd one out for an unknown category: %s", k)
+		}
+	}
+}
+
+func TestRepeatMatch(t *testing.T) {
+	for _, c := range []struct {
+		heard, sentence string
+		said, needed    int
+	}{
+		{"Der Hund bellt", "Der Hund bellt.", 2, 2},
+		{"Hund bellt!", "Der Hund bellt.", 2, 2}, // small words are not required
+		{"Hund", "Der Hund bellt.", 1, 2},
+		{"ich spiel mit ball", "Ich spiele mit dem Ball.", 3, 3},
+		{"", "Mama lacht.", 0, 2},
+	} {
+		said, needed := repeatMatch(c.heard, c.sentence)
+		if said != c.said || needed != c.needed {
+			t.Errorf("%q / %q: %d/%d", c.heard, c.sentence, said, needed)
+		}
+	}
+}
+
+func TestRepeatTasks(t *testing.T) {
+	s := skillByID("nachsprechen")
+	for level := 1; level <= s.Levels; level++ {
+		for _, it := range s.items(level) {
+			task, ok := buildTask(cardKey("nachsprechen", level, it), time.Now())
+			if !ok || !task.repeat || !task.SpeakOnly || task.said != it+"." || task.Question != task.said {
+				t.Fatalf("%d/%s: %+v", level, it, task)
+			}
+			if _, needed := repeatMatch("", task.said); needed < level || needed > level+1 {
+				t.Errorf("level %d sentence %q has %d required words", level, task.said, needed)
+			}
 		}
 	}
 }

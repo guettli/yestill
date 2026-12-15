@@ -452,6 +452,9 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 		p = "Super gesagt!"
 		text = p + " " + t.said
 		clips = []string{a.gameSay(r, u, voice, p).Audio, a.gameSay(r, u, voice, t.said).Audio}
+	} else if helped && t.repeat {
+		text = p // a parent confirmed it was said
+		clips = []string{a.gameSay(r, u, voice, p).Audio}
 	} else if helped {
 		// Model the word and invite saying it, without pressure.
 		invite := "Sag du mal: " + t.answer + "!"
@@ -563,6 +566,7 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	choices := append([]gameChoice(nil), t.Choices...)
+	repeat, sentence := t.repeat, t.said
 	a.games.mu.Unlock()
 
 	loc := localeFor(u.Lang)
@@ -572,12 +576,31 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	use := &usage{}
 	ctx := withUsage(r.Context(), use)
-	heard, err := a.talk.stt.Transcribe(ctx, audio, hdr.Filename, loc, loc.STTHint+loc.GameAnswersHint+strings.Join(labels, ", ")+".")
+	hint := loc.STTHint + loc.GameAnswersHint + strings.Join(labels, ", ") + "."
+	if repeat {
+		hint = loc.STTHint + " Das Kind spricht nach: " + sentence
+	}
+	heard, err := a.talk.stt.Transcribe(ctx, audio, hdr.Filename, loc, hint)
 	if err := a.db.addUsage(u.ID, dayKey(time.Now()), 0, use); err != nil {
 		log.Printf("usage: %v", err)
 	}
 	if err != nil {
 		log.Printf("game stt: %v", err)
+	}
+	if repeat {
+		said, needed := repeatMatch(heard, sentence)
+		if needed > 0 && said == needed {
+			a.answerTask(w, r, u, key, "ok", true, strings.TrimSpace(heard))
+			return
+		}
+		// Part of it: praise what was there and model the whole sentence again (recast).
+		again := "Hör mal: " + sentence
+		if said > 0 {
+			again = "Super! Hör nochmal: " + sentence
+		}
+		writeJSON(w, map[string]any{"understood": false, "heard": strings.TrimSpace(heard),
+			"audio": a.gameSay(r, u, loc.voice(u.Tempo), again).Audio})
+		return
 	}
 	// Only a right spoken answer counts. Anything else (unclear, another choice, a repeated word
 	// from the prompt, a sibling in the background) gets the same gentle hint to tap instead.
@@ -585,14 +608,14 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 		a.answerTask(w, r, u, key, id, true, strings.TrimSpace(heard))
 		return
 	}
-	hint := loc.GameTapHint
+	tapHint := loc.GameTapHint
 	a.games.mu.Lock()
 	if cur := sess.current; cur != nil && cur.help != "" {
-		hint = "Hör mal: " + cur.help // naming: the two words, said
+		tapHint = "Hör mal: " + cur.help // naming: the two words, said
 	}
 	a.games.mu.Unlock()
 	writeJSON(w, map[string]any{"understood": false, "heard": strings.TrimSpace(heard),
-		"audio": a.gameSay(r, u, loc.voice(u.Tempo), hint).Audio})
+		"audio": a.gameSay(r, u, loc.voice(u.Tempo), tapHint).Audio})
 }
 
 // matchSpokenChoice returns the choice the utterance names, if exactly one matches.

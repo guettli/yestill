@@ -57,6 +57,8 @@ type gameTask struct {
 	said     string       // the right answer as a sentence, for feedback
 	// minChoices is how many pictures a new task keeps (default 2; "what does not fit" keeps all).
 	minChoices int
+	// repeat tasks are answered by saying the sentence (said), checked word by word.
+	repeat bool
 	// easyPrompt replaces Prompt for new and missed tasks ("Was kann man nicht essen?").
 	easyPrompt string
 	help       string // spoken help for speak-only tasks ("Ist das ein Hund oder eine Katze?")
