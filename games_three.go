@@ -7,17 +7,25 @@ import (
 
 // Third batch: feelings, animal sounds, and "what belongs together" (categories).
 
+// feeling: level 1 recognise the face, level 2 understand a situation. Not lists feelings that
+// would also be a fair answer in the situation, so they never appear as wrong choices.
 type feeling struct {
-	Word, Emoji, Situation string // "traurig", "😢", "Lea hat ihr Eis fallen lassen."
+	Word, Emoji string
+	Level       int    // 1: basic feelings, 2: only in situations
+	Name        string // the person in the situation
+	Situation   string
+	Pictures    string // the situation as pictures (visual support)
+	Not         []string
+	Said        string // "Ben hat Angst." where "ist …" does not fit
 }
 
 var feelings = []feeling{
-	{"fröhlich", "😄", "Tim bekommt ein Geschenk."},
-	{"traurig", "😢", "Lea hat ihr Eis fallen lassen."},
-	{"wütend", "😠", "Max will spielen, aber er darf nicht."},
-	{"müde", "😴", "Es ist spät am Abend."},
-	{"erschrocken", "😨", "Plötzlich macht es ganz laut BUMM."},
-	{"überrascht", "😮", "Oma steht auf einmal vor der Tür."},
+	{"fröhlich", "😄", 1, "Tim", "Tim bekommt ein Geschenk.", "🎁👦", []string{"überrascht"}, ""},
+	{"traurig", "😢", 1, "Lea", "Lea hat ihr Eis fallen lassen.", "🍦⬇️", []string{"wütend"}, ""},
+	{"wütend", "😠", 1, "Max", "Max will spielen, aber er darf nicht. Er stampft mit dem Fuß.", "🧸🚫", []string{"traurig"}, ""},
+	{"müde", "😴", 1, "Ben", "Ben hat den ganzen Tag gespielt. Jetzt gähnt er.", "🌙🥱", nil, ""},
+	{"Angst", "😨", 2, "Ben", "Plötzlich macht es neben Ben ganz laut BUMM!", "💥", []string{"überrascht"}, "Ben hat Angst."},
+	{"überrascht", "😮", 2, "Lea", "Lea macht die Tür auf. Da steht Oma!", "🚪👵", []string{"fröhlich", "Angst"}, ""},
 }
 
 type animalSound struct {
@@ -27,7 +35,7 @@ type animalSound struct {
 var animalSounds = []animalSound{
 	{"Kuh", "🐄", "die", "Muh"}, {"Hund", "🐶", "der", "Wau wau"}, {"Katze", "🐱", "die", "Miau"},
 	{"Ente", "🦆", "die", "Quak quak"}, {"Schaf", "🐑", "das", "Mäh"}, {"Hahn", "🐓", "der", "Kikeriki"},
-	{"Schwein", "🐷", "das", "Grunz grunz"}, {"Löwe", "🦁", "der", "Roaaar"},
+	{"Schwein", "🐷", "das", "Grunz grunz"}, {"Löwe", "🦁", "der", "Roar"},
 	{"Biene", "🐝", "die", "Summ summ"},
 }
 
@@ -42,7 +50,7 @@ var categories = []category{
 		[]noun{{"Banane", "🍌", "die"}, {"Apfel", "🍎", "der"}, {"Brot", "🍞", "das"}, {"Käse", "🧀", "der"}},
 		[]noun{{"Schuh", "👟", "der"}, {"Auto", "🚗", "das"}, {"Stuhl", "🪑", "der"}, {"Buch", "📖", "das"}}},
 	{"anziehen", "Was kann man anziehen?",
-		[]noun{{"Jacke", "🧥", "die"}, {"Schuh", "👟", "der"}, {"Mütze", "🧢", "die"}, {"Socke", "🧦", "die"}},
+		[]noun{{"Jacke", "🧥", "die"}, {"Schuh", "👟", "der"}, {"Handschuh", "🧤", "der"}, {"Socke", "🧦", "die"}},
 		[]noun{{"Banane", "🍌", "die"}, {"Ball", "⚽", "der"}, {"Bett", "🛏️", "das"}, {"Löffel", "🥄", "der"}}},
 	{"tier", "Was ist ein Tier?",
 		[]noun{{"Hund", "🐶", "der"}, {"Katze", "🐱", "die"}, {"Pferd", "🐴", "das"}, {"Fisch", "🐟", "der"}},
@@ -67,7 +75,9 @@ func init() {
 			items: func(level int) []string {
 				var out []string
 				for _, f := range feelings {
-					out = append(out, f.Word)
+					if f.Level <= level {
+						out = append(out, f.Word)
+					}
 				}
 				return out
 			},
@@ -75,13 +85,19 @@ func init() {
 				f := feelings[0]
 				var pool []string
 				for _, x := range feelings {
-					pool = append(pool, x.Word)
+					if x.Level <= level {
+						pool = append(pool, x.Word)
+					}
 					if x.Word == item {
 						f = x
 					}
 				}
+				not := f.Not
+				if level == 1 {
+					not = append(not, "Angst", "überrascht") // 😨 and 😮 look alike at child size
+				}
 				cs := []gameChoice{{ID: f.Word, Label: f.Word, Emoji: f.Emoji}}
-				for _, o := range pickOthers(pool, f.Word, 2) {
+				for _, o := range pickOthers(pool, f.Word, 2, not...) {
 					for _, x := range feelings {
 						if x.Word == o {
 							cs = append(cs, gameChoice{ID: x.Word, Label: x.Word, Emoji: x.Emoji})
@@ -89,17 +105,16 @@ func init() {
 					}
 				}
 				if level == 1 {
-					// Level 1: recognise the face.
-					return gameTask{Prompt: "Zeig mir: " + f.Word + ".", Choices: cs, answer: f.Word,
-						said: "Das Gesicht ist " + f.Word + "."}
+					return gameTask{Prompt: "Wer ist " + f.Word + "?", Choices: cs, answer: f.Word,
+						said: "Dieses Kind ist " + f.Word + "."}
 				}
-				// Level 2: how does someone feel in a situation?
-				name := strings.Fields(f.Situation)[0]
-				if name == "Es" || name == "Plötzlich" {
-					name = "Ben"
+				said := f.Said
+				if said == "" {
+					said = f.Name + " ist " + f.Word + "."
 				}
-				return gameTask{Prompt: f.Situation + " Wie fühlt sich " + name + "?", Question: "Wie fühlt sich " + name + "?",
-					Choices: cs, answer: f.Word, said: name + " ist " + f.Word + "."}
+				// No separate question: 🔁 repeats the whole short situation.
+				return gameTask{Prompt: f.Situation + " Wie fühlt sich " + f.Name + "?", Big: f.Pictures,
+					Choices: cs, answer: f.Word, said: said}
 			},
 		},
 		&gameSkill{
@@ -176,8 +191,20 @@ func init() {
 	)
 }
 
+// naturalSaid holds sentences where the general pattern sounds odd (mass nouns, pairs).
+var naturalSaid = map[string]string{
+	"essen:Käse":         "Käse kann man essen.",
+	"essen:Brot":         "Brot kann man essen.",
+	"anziehen:Schuh":     "Schuhe kann man anziehen.",
+	"anziehen:Socke":     "Socken kann man anziehen.",
+	"anziehen:Handschuh": "Handschuhe kann man anziehen.",
+}
+
 // sentenceFor says why the right picture fits, e.g. "Einen Apfel kann man essen."
 func sentenceFor(c category, m noun) string {
+	if s, ok := naturalSaid[c.ID+":"+m.Word]; ok {
+		return s
+	}
 	switch c.ID {
 	case "essen", "anziehen":
 		obj := m.indefinite()

@@ -43,7 +43,7 @@ Kurze Aufgaben mit Bildern zum Antippen oder Sagen („🎤 Sag es!“), in Rund
 | 🔢 Zählen | Dinge antippen und mitzählen, Antwort als Zahl mit Punkten |
 | ↔️ Gegenteile | „Der Elefant ist groß. Die Maus ist …“ |
 | 📖 Geschichten | Zwei Sätze, dann eine Frage (verstehendes Zuhören) |
-| 😄 Gefühle | Gesichter erkennen, dann „Lea hat ihr Eis fallen lassen. Wie fühlt sich Lea?“ |
+| 😄 Gefühle | „Wer ist traurig?“, dann Situationen: „Lea hat ihr Eis fallen lassen. Wie fühlt sich Lea?“ |
 | 🐄 Tiergeräusche | „Wer macht Muh?“ |
 | 🧺 Was passt? | „Was kann man essen?“ |
 
