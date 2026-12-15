@@ -1212,7 +1212,7 @@ func TestSetupEndpoints(t *testing.T) {
 	a := testApp(t)
 	_, c := newUser(t, a, "papa")
 	h := a.routes()
-	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/selftest", nil), c)
+	rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/admin/selftest", nil), c)
 	var st struct {
 		Steps []selftestStep `json:"steps"`
 	}
@@ -1237,8 +1237,12 @@ func TestSetupEndpoints(t *testing.T) {
 	}
 	// Without keys the self-test says what is missing.
 	a.talk = newTalker(a.cfg, unconfiguredAI{}, unconfiguredAI{}, unconfiguredAI{})
-	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/admin/selftest", nil), c)
-	if !strings.Contains(rec.Body.String(), "API-Schlüssel fehlen") {
+	rec = do(t, h, httptest.NewRequest(http.MethodPost, "/api/admin/selftest", nil), c)
+	if !strings.Contains(rec.Body.String(), "API-Schlüssel fehlen") || !strings.Contains(rec.Body.String(), "übersprungen") {
 		t.Fatalf("missing keys: %s", rec.Body)
+	}
+	_, kid := newUser(t, a, "kid")
+	if rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/admin/selftest", nil), kid); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin: %d", rec.Code)
 	}
 }

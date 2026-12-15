@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -24,13 +27,20 @@ func (a *app) adminSelftest(w http.ResponseWriter, r *http.Request, u *user) {
 	loc := localeFor(u.Lang)
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
+	use := &usage{}
+	ctx = withUsage(ctx, use)
+	defer func() {
+		if err := a.db.addUsage(u.ID, dayKey(time.Now()), 0, use); err != nil {
+			log.Printf("usage: %v", err)
+		}
+	}()
 	var steps []selftestStep
-	run := func(name string, f func() (string, error)) bool {
+	run := func(name, provider string, f func() (string, error)) bool {
 		start := time.Now()
 		detail, err := f()
 		st := selftestStep{Name: name, OK: err == nil, MS: time.Since(start).Milliseconds(), Detail: detail}
 		if err != nil {
-			st.Detail = selftestHint(err)
+			st.Detail = selftestHint(err, provider)
 		}
 		steps = append(steps, st)
 		return err == nil
@@ -38,22 +48,31 @@ func (a *app) adminSelftest(w http.ResponseWriter, r *http.Request, u *user) {
 	sentence := "Hallo, ich bin dein Sprechfreund."
 	var audio []byte
 	var mime string
-	run("Stimme (OpenAI)", func() (string, error) {
+	run("Stimme (OpenAI)", "openai", func() (string, error) {
 		var err error
 		audio, mime, err = a.talk.tts.Synthesize(ctx, sentence, loc.voice(u.Tempo))
 		return mime, err
 	})
 	if len(audio) > 0 {
-		run("Spracherkennung (OpenAI)", func() (string, error) {
+		run("Spracherkennung (OpenAI)", "openai", func() (string, error) {
 			name := "selftest.mp3"
 			if strings.Contains(mime, "wav") {
 				name = "selftest.wav"
 			}
 			text, err := a.talk.stt.Transcribe(ctx, audio, name, loc, loc.STTHint)
-			return "erkannt: „" + strings.TrimSpace(text) + "“", err
+			if err != nil {
+				return "", err
+			}
+			// It must understand the app's own clear voice.
+			if !strings.Contains(strings.ToLower(text), "sprechfreund") {
+				return "", fmt.Errorf("hat die eigene Stimme nicht richtig erkannt: „%s“", strings.TrimSpace(text))
+			}
+			return "erkannt: „" + strings.TrimSpace(text) + "“", nil
 		})
+	} else {
+		steps = append(steps, selftestStep{Name: "Spracherkennung (OpenAI)", Detail: "übersprungen (keine Stimme)"})
 	}
-	run("KI (Anthropic, "+a.cfg.ClaudeModel+")", func() (string, error) {
+	run("KI (Anthropic, "+a.cfg.ClaudeModel+")", "anthropic", func() (string, error) {
 		var first time.Duration
 		start := time.Now()
 		full, _, err := a.talk.chat.Chat(ctx, chatRequest{
@@ -70,17 +89,25 @@ func (a *app) adminSelftest(w http.ResponseWriter, r *http.Request, u *user) {
 }
 
 // selftestHint turns provider errors into something a parent can act on.
-func selftestHint(err error) string {
+func selftestHint(err error, provider string) string {
 	msg := err.Error()
+	key, model := "OPENAI_API_KEY", "STT_MODEL / TTS_MODEL"
+	if provider == "anthropic" {
+		key, model = "ANTHROPIC_API_KEY", "CLAUDE_MODEL"
+	}
 	switch {
-	case strings.Contains(msg, "not configured"):
+	case errors.Is(err, errNotConfigured):
 		return "API-Schlüssel fehlen (ANTHROPIC_API_KEY, OPENAI_API_KEY)."
-	case strings.Contains(msg, "401"), strings.Contains(msg, "invalid x-api-key"), strings.Contains(msg, "Incorrect API key"):
-		return "API-Schlüssel ungültig: " + firstRunes(msg, 200)
-	case strings.Contains(msg, "429"):
-		return "Zu viele Anfragen oder kein Guthaben: " + firstRunes(msg, 200)
-	case strings.Contains(msg, "404") || strings.Contains(msg, "model"):
-		return "Modell nicht verfügbar (CLAUDE_MODEL?): " + firstRunes(msg, 200)
+	case errors.Is(err, context.DeadlineExceeded):
+		return "Zeitüberschreitung: Netz oder Anbieter gerade langsam. Später nochmal versuchen."
+	case strings.Contains(msg, "401 Unauthorized"), strings.Contains(msg, "invalid x-api-key"), strings.Contains(msg, "Incorrect API key"):
+		return key + " ungültig: " + firstRunes(msg, 200)
+	case strings.Contains(msg, "429 Too Many Requests"), strings.Contains(msg, "insufficient_quota"):
+		return "Zu viele Anfragen oder kein Guthaben (" + key + "): " + firstRunes(msg, 200)
+	case strings.Contains(msg, "404 Not Found"), strings.Contains(msg, "model_not_found"), strings.Contains(msg, "not_found_error"):
+		return "Modell nicht verfügbar (" + model + "): " + firstRunes(msg, 200)
+	case strings.Contains(msg, "529"), strings.Contains(msg, "overloaded"), strings.Contains(msg, " 50"):
+		return "Anbieter gestört, bitte später erneut versuchen: " + firstRunes(msg, 200)
 	}
 	return firstRunes(msg, 300)
 }
@@ -93,7 +120,12 @@ func (a *app) adminVoicePreview(w http.ResponseWriter, r *http.Request, u *user)
 		httpError(w, "unknown tempo", http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, a.gameSay(r, u, loc.voice(tempo), "Oh, ein großer Hund! Ist er braun oder schwarz?"))
+	ev := a.gameSay(r, u, loc.voice(tempo), "Oh, ein großer Hund! Ist er braun oder schwarz?")
+	if ev.Audio == "" {
+		httpError(w, "Die Stimme konnte nicht erzeugt werden. Selbsttest ausführen.", http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, ev)
 }
 
 // adminSTTTest transcribes a short recording and returns the text (nothing is stored).
@@ -115,9 +147,13 @@ func (a *app) adminSTTTest(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	loc := localeFor(u.Lang)
-	text, err := a.talk.stt.Transcribe(r.Context(), audio, hdr.Filename, loc, loc.STTHint)
+	use := &usage{}
+	text, err := a.talk.stt.Transcribe(withUsage(r.Context(), use), audio, hdr.Filename, loc, loc.STTHint)
+	if err := a.db.addUsage(u.ID, dayKey(time.Now()), 0, use); err != nil {
+		log.Printf("usage: %v", err)
+	}
 	if err != nil {
-		writeJSON(w, map[string]string{"error": selftestHint(err)})
+		writeJSON(w, map[string]string{"error": selftestHint(err, "openai")})
 		return
 	}
 	writeJSON(w, map[string]string{"text": strings.TrimSpace(text)})

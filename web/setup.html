@@ -61,8 +61,11 @@
   <div class="card step"><input type="checkbox" data-step="tablet"><div>
     <h2>6. Tablet des Kindes</h2>
     <ul>
-      <li>Auf dem Tablet registrieren (Name des Kindes) und hier im Admin freischalten.</li>
-      <li>iPad: Teilen → „Zum Home-Bildschirm“. Dort einmal mit dem Passkey anmelden.</li>
+      <li>Auf dem Tablet registrieren (Name des Kindes) und hier im Admin freischalten. Passkeys brauchen auf dem
+        iPad den iCloud-Schlüsselbund.</li>
+      <li>iPad: Teilen → „Zum Home-Bildschirm“. Die Home-Bildschirm-App hat eigenen Speicher: dort einmal mit dem
+        Passkey anmelden und das Mikrofon erlauben.</li>
+      <li>Auf dem Tablet selbst ein kurzes Gespräch führen: so prüft ihr Mikrofon und Lautsprecher genau dort.</li>
       <li>„Geführter Zugriff“ (Einstellungen → Bedienungshilfen) hält das Kind in der App.</li>
       <li>Lautstärke prüfen; ein Kopfhörer mit Mikrofon hilft in lauten Räumen.</li>
     </ul>
@@ -86,20 +89,28 @@ for (const cb of document.querySelectorAll("[data-step]")) {
   cb.checked = store.get("setup:" + cb.dataset.step) === "1";
   cb.onchange = () => store.set("setup:" + cb.dataset.step, cb.checked ? "1" : "0");
 }
+// Unlock audio synchronously in every click (iOS plays nothing otherwise).
 let ctx;
-async function play(b64) {
-  if (!b64) return;
+function audioCtx() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  await ctx.resume().catch(() => {});
-  const buf = await ctx.decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
-  const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.start();
+  if (ctx.state !== "running") ctx.resume().catch(() => {});
+  return ctx;
 }
+async function playBuffer(arrayBuffer) {
+  try {
+    const buf = await audioCtx().decodeAudioData(arrayBuffer);
+    const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.start();
+  } catch (e) { $("err").textContent = "Abspielen ging nicht: " + e.message; }
+}
+const play = (b64) => b64 && playBuffer(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
 
 $("selftest").onclick = async () => {
+  audioCtx();
   const out = $("selftestOut");
+  $("selftest").disabled = true;
   out.innerHTML = "<li class='muted'>läuft …</li>";
   try {
-    const res = await api("/api/admin/selftest");
+    const res = await api("/api/admin/selftest", {});
     out.innerHTML = "";
     for (const s of res.steps) {
       const li = document.createElement("li");
@@ -111,41 +122,52 @@ $("selftest").onclick = async () => {
     }
     play(res.audio);
   } catch (e) { out.innerHTML = ""; $("err").textContent = e.message; }
+  finally { $("selftest").disabled = false; }
 };
 
 for (const b of document.querySelectorAll("[data-tempo]")) {
   b.onclick = async () => {
+    audioCtx();
     try { play((await api("/api/admin/voice-preview?tempo=" + encodeURIComponent(b.dataset.tempo))).audio); }
     catch (e) { $("err").textContent = e.message; }
   };
 }
 
 $("mic").onclick = async () => {
-  const out = $("micOut");
-  let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-  catch { out.textContent = "Kein Zugriff auf das Mikrofon. Bitte im Browser erlauben."; return; }
-  const chunks = [];
-  const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m)) || "";
-  const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  const stopped = new Promise((r) => { rec.onstop = r; });
-  out.textContent = "🔴 Aufnahme … sprecht jetzt";
-  rec.start();
-  await new Promise((r) => setTimeout(r, 3000));
-  rec.stop();
-  await stopped;
-  stream.getTracks().forEach((t) => t.stop());
-  const type = rec.mimeType || "audio/webm";
-  const blob = new Blob(chunks, { type });
-  new Audio(URL.createObjectURL(blob)).play().catch(() => {});
-  out.textContent = "Erkennung läuft …";
-  const fd = new FormData();
-  fd.append("audio", blob, "test." + (type.includes("mp4") ? "mp4" : "webm"));
+  audioCtx();
+  const btn = $("mic"), out = $("micOut");
+  btn.disabled = true;
+  let stream = null;
   try {
-    const res = await (await fetch("/api/admin/stt-test", { method: "POST", body: fd })).json();
-    out.textContent = res.error ? "Fehler: " + res.error : "Erkannt: „" + (res.text || "(nichts)") + "“";
-  } catch { out.textContent = "Keine Verbindung."; }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch { out.textContent = "Kein Zugriff auf das Mikrofon. Bitte im Browser erlauben."; return; }
+    const chunks = [];
+    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const stopped = new Promise((r) => { rec.onstop = r; });
+    out.textContent = "🔴 Aufnahme … sprecht jetzt";
+    rec.start();
+    await new Promise((r) => setTimeout(r, 3000));
+    rec.stop();
+    await stopped;
+    const type = rec.mimeType || "audio/webm";
+    const blob = new Blob(chunks, { type });
+    if (!blob.size) { out.textContent = "Es wurde nichts aufgenommen."; return; }
+    playBuffer(await blob.arrayBuffer());
+    out.textContent = "Erkennung läuft …";
+    const fd = new FormData();
+    fd.append("audio", blob, "test." + (type.includes("mp4") ? "mp4" : type.includes("ogg") ? "ogg" : "webm"));
+    const res = await fetch("/api/admin/stt-test", { method: "POST", body: fd });
+    if (!res.ok) { out.textContent = "Fehler: " + res.status; return; }
+    const data = await res.json();
+    out.textContent = data.error ? "Fehler: " + data.error : "Erkannt: „" + (data.text || "(nichts)") + "“";
+  } catch (e) {
+    out.textContent = "Das ging nicht: " + e.message;
+  } finally {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    btn.disabled = false;
+  }
 };
 </script>
 </body>
