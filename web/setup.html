@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprechfreund Einrichtung</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  .step { display: flex; gap: 12px; align-items: flex-start; }
+  .step input[type=checkbox] { width: 26px; height: 26px; margin-top: 4px; flex: none; }
+  .ok { color: var(--accent); font-weight: 700; }
+  .bad { color: var(--listen); font-weight: 700; }
+  code { background: var(--card); padding: 2px 6px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>Einrichtung</h1>
+    <a href="/admin.html"><button>Admin</button></a>
+  </div>
+  <p class="muted">Vor dem ersten Gespräch mit dem Kind einmal durchgehen. Die Häkchen merkt sich dieses Gerät.</p>
+
+  <div class="card step"><input type="checkbox" data-step="selftest"><div>
+    <h2>1. Selbsttest</h2>
+    <p>Prüft Stimme, Spracherkennung und KI mit einem kurzen Satz.</p>
+    <button class="primary" id="selftest">Selbsttest starten</button>
+    <ul id="selftestOut"></ul>
+  </div></div>
+
+  <div class="card step"><input type="checkbox" data-step="voice"><div>
+    <h2>2. Stimme anhören</h2>
+    <p>So klingt die Stimme in den drei Sprechtempos. Das Tempo stellt ihr pro Kind im Admin-Bereich ein.</p>
+    <div class="row">
+      <button data-tempo="normal">normal</button>
+      <button data-tempo="langsam">langsam</button>
+      <button data-tempo="sehr langsam">sehr langsam</button>
+    </div>
+  </div></div>
+
+  <div class="card step"><input type="checkbox" data-step="mic"><div>
+    <h2>3. Mikrofon und Spracherkennung</h2>
+    <p>Lasst das Kind (oder euch) drei Sekunden etwas sagen. Ihr hört die Aufnahme und seht, was erkannt wurde.
+      Nichts davon wird gespeichert.</p>
+    <button id="mic">🎤 3 Sekunden aufnehmen</button>
+    <p id="micOut"></p>
+  </div></div>
+
+  <div class="card step"><input type="checkbox" data-step="profile"><div>
+    <h2>4. Profil, Zielwörter, Heute erlebt</h2>
+    <p>Im <a href="/admin.html">Admin-Bereich</a> beim Kind ausfüllen: Familie und Haustiere mit Namen, Lieblingsthemen,
+      Zielwörter von der Logopädin, Sprechtempo, Pausen.</p>
+  </div></div>
+
+  <div class="card step"><input type="checkbox" data-step="try"><div>
+    <h2>5. Selbst ausprobieren</h2>
+    <p>Führt selbst ein kurzes Gespräch auf der <a href="/talk.html">Sprech-Seite</a> und spielt eine Runde
+      <a href="/games.html">Spiele</a>, bevor das Kind es tut. Hört, ob Länge und Tempo passen.</p>
+  </div></div>
+
+  <div class="card step"><input type="checkbox" data-step="tablet"><div>
+    <h2>6. Tablet des Kindes</h2>
+    <ul>
+      <li>Auf dem Tablet registrieren (Name des Kindes) und hier im Admin freischalten.</li>
+      <li>iPad: Teilen → „Zum Home-Bildschirm“. Dort einmal mit dem Passkey anmelden.</li>
+      <li>„Geführter Zugriff“ (Einstellungen → Bedienungshilfen) hält das Kind in der App.</li>
+      <li>Lautstärke prüfen; ein Kopfhörer mit Mikrofon hilft in lauten Räumen.</li>
+    </ul>
+  </div></div>
+
+  <div class="card step"><input type="checkbox" data-step="eval"><div>
+    <h2>7. Für Technik-Interessierte</h2>
+    <p>Mit <code>go run . -eval</code> lässt sich der Prompt gegen das echte Modell prüfen (siehe README).
+      Kostenlimits bei Anthropic und OpenAI setzen.</p>
+  </div></div>
+  <p id="err" class="error"></p>
+</main>
+<script src="/common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+for (const cb of document.querySelectorAll("[data-step]")) {
+  cb.checked = store.get("setup:" + cb.dataset.step) === "1";
+  cb.onchange = () => store.set("setup:" + cb.dataset.step, cb.checked ? "1" : "0");
+}
+let ctx;
+async function play(b64) {
+  if (!b64) return;
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  await ctx.resume().catch(() => {});
+  const buf = await ctx.decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+  const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.start();
+}
+
+$("selftest").onclick = async () => {
+  const out = $("selftestOut");
+  out.innerHTML = "<li class='muted'>läuft …</li>";
+  try {
+    const res = await api("/api/admin/selftest");
+    out.innerHTML = "";
+    for (const s of res.steps) {
+      const li = document.createElement("li");
+      const mark = document.createElement("span");
+      mark.className = s.ok ? "ok" : "bad";
+      mark.textContent = s.ok ? "✓ " : "✗ ";
+      li.append(mark, `${s.name} (${(s.ms / 1000).toFixed(1).replace(".", ",")} s): ${s.detail}`);
+      out.appendChild(li);
+    }
+    play(res.audio);
+  } catch (e) { out.innerHTML = ""; $("err").textContent = e.message; }
+};
+
+for (const b of document.querySelectorAll("[data-tempo]")) {
+  b.onclick = async () => {
+    try { play((await api("/api/admin/voice-preview?tempo=" + encodeURIComponent(b.dataset.tempo))).audio); }
+    catch (e) { $("err").textContent = e.message; }
+  };
+}
+
+$("mic").onclick = async () => {
+  const out = $("micOut");
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch { out.textContent = "Kein Zugriff auf das Mikrofon. Bitte im Browser erlauben."; return; }
+  const chunks = [];
+  const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m)) || "";
+  const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const stopped = new Promise((r) => { rec.onstop = r; });
+  out.textContent = "🔴 Aufnahme … sprecht jetzt";
+  rec.start();
+  await new Promise((r) => setTimeout(r, 3000));
+  rec.stop();
+  await stopped;
+  stream.getTracks().forEach((t) => t.stop());
+  const type = rec.mimeType || "audio/webm";
+  const blob = new Blob(chunks, { type });
+  new Audio(URL.createObjectURL(blob)).play().catch(() => {});
+  out.textContent = "Erkennung läuft …";
+  const fd = new FormData();
+  fd.append("audio", blob, "test." + (type.includes("mp4") ? "mp4" : "webm"));
+  try {
+    const res = await (await fetch("/api/admin/stt-test", { method: "POST", body: fd })).json();
+    out.textContent = res.error ? "Fehler: " + res.error : "Erkannt: „" + (res.text || "(nichts)") + "“";
+  } catch { out.textContent = "Keine Verbindung."; }
+};
+</script>
+</body>
+</html>

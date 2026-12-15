@@ -32,6 +32,12 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(admin).toHaveURL(/talk\.html/);
   await expect(admin.locator("#adminLink")).not.toHaveAttribute("hidden");
 
+  // Setup page: the self-test checks voice, speech recognition and AI.
+  await admin.goto("/setup.html");
+  await admin.click("#selftest");
+  await expect(admin.locator("#selftestOut .ok")).toHaveCount(3, { timeout: 15_000 });
+  await admin.goto("/talk.html");
+
   // Child: registers in a separate browser profile and has to wait.
   const kidCtx = await browser.newContext();
   const kid = await kidCtx.newPage();
