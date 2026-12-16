@@ -14,6 +14,8 @@
   .prompt { font-size: min(7vw, 2rem); font-weight: 700; text-align: center; max-width: 640px; }
   .big { font-size: min(24vw, 140px); line-height: 1; }
   .clock { width: min(60vw, 240px); height: min(60vw, 240px); }
+  /* A long press must not select text or open the iOS magnifier. */
+  .gchoice, .say, .help, .topic, #again { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .gchoices { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
   .gchoice { min-width: 130px; min-height: 120px; padding: 10px 16px; border-radius: 22px; border: 4px solid var(--border);
     background: var(--card); color: var(--fg); display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -110,6 +112,18 @@ async function play(b64) {
   } catch (e) { console.error(e); }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let promptPlaying = false;
+
+// Tablets: keep the screen on during a round, and wake the audio after the screen was locked.
+let wakeLock = null;
+async function keepAwake() {
+  try { if (!wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.onrelease = () => { wakeLock = null; }; } } catch {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (ctx && ctx.state !== "running") ctx.resume().catch(() => {});
+  if (!$("play").hidden) keepAwake(); // the lock is released when the page is hidden
+});
 
 // ---- pictures
 function clockSVG(h, m) {
@@ -189,6 +203,7 @@ function dots(count, of) {
 }
 
 async function next(fresh) {
+  keepAwake();
   let data;
   try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}${hasMic() ? "" : "mic=0&"}skill=${encodeURIComponent(skill)}`); } catch (e) { $("err").textContent = e.message; return; }
   if (data.done) { finish(); return; }
@@ -232,8 +247,10 @@ async function next(fresh) {
     b.onclick = () => choose(c.id, b);
     box.appendChild(b);
   }
+  promptPlaying = true;
   await play(promptAudio);
-  box.classList.remove("locked");
+  promptPlaying = false;
+  if (!listening) box.classList.remove("locked"); // "Sag es!" may have cut the question short
 }
 
 async function choose(id, btn) {
@@ -255,6 +272,13 @@ async function choose(id, btn) {
 let listening = false, micDenied = false, abortListening = false;
 async function sayAnswer() {
   const box = $("choices");
+  if (promptPlaying && !listening) {
+    // The child wants to answer while the question is still read: stop it (before the mic opens,
+    // so it is not recorded) and listen. 🔁 repeats the question.
+    promptPlaying = false;
+    if (currentSource) { try { currentSource.stop(); } catch {} }
+    box.classList.remove("locked");
+  }
   if (listening || micDenied || box.classList.contains("locked")) return;
   listening = true;                 // set before any await: no double recordings
   const key = current.key;          // the task this answer belongs to
@@ -373,6 +397,7 @@ function celebrate() {
 }
 
 function finish() {
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   $("play").hidden = true; $("pick").hidden = true; $("end").hidden = false;
   $("stars").textContent = "⭐".repeat(Math.max(1, rightCount)); // only what went well
   dots(0, 0);
