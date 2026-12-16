@@ -20,6 +20,7 @@ async function addVirtualAuthenticator(page) {
 test.describe.configure({ mode: "serial" });
 
 test("admin registers, child waits for approval, then talks", async ({ browser }) => {
+  test.setTimeout(300_000); // includes the speech-detection scenarios
   // Admin: first registered user is approved automatically.
   const adminCtx = await browser.newContext();
   const admin = await adminCtx.newPage();
@@ -247,6 +248,8 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(admin.locator("#feedback")).toContainText("/talk.html");
   if (process.env.SCREENSHOTS) await kid.screenshot({ path: `${process.env.SCREENSHOTS}/feedback-talk.png` });
 
+  await speechDetection(kid);
+
   // Passkey login works after logout.
   // Logout sits in the parent menu, which opens only on a long press.
   await kid.locator("#gear").click({ delay: 1200 });
@@ -255,3 +258,58 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await kid.click("#login");
   await expect(kid).toHaveURL(/talk\.html/);
 });
+
+// speechDetection plays generated "microphone" input into the talk page and checks which recordings
+// are sent: a child who talks at once or after a while must be heard; a click, a TV or silence not.
+async function speechDetection(page) {
+  await page.addInitScript(() => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      if (!window.__clip) return real(c);
+      const ac = new AudioContext();
+      await ac.resume();
+      const sr = ac.sampleRate, seconds = window.__clip.seconds;
+      const buf = ac.createBuffer(1, Math.round(sr * seconds), sr);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * 0.004; // quiet room
+      // Speech-like: syllables of 180 ms with 70 ms gaps, a voice-like tone.
+      const speech = (from, to, amp) => {
+        for (let i = Math.round(from * sr); i < Math.min(d.length, to * sr); i++) {
+          const t = i / sr;
+          if ((t - from) % 0.25 < 0.18) d[i] += amp * Math.sin(2 * Math.PI * 220 * t) * (0.6 + 0.4 * Math.sin(2 * Math.PI * 3 * t));
+        }
+      };
+      for (const [kind, from, to, amp] of window.__clip.parts) {
+        if (kind === "speech") speech(from, to, amp);
+        if (kind === "click") for (let i = Math.round(from * sr); i < (from + 0.02) * sr; i++) d[i] += (Math.random() * 2 - 1) * amp;
+        if (kind === "tv") for (let t = from; t < to; t += 2.8) speech(t, Math.min(to, t + 2.5), amp); // talks with short breaks
+      }
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      const dst = ac.createMediaStreamDestination();
+      src.connect(dst);
+      src.start();
+      return dst.stream;
+    };
+  });
+  await page.goto("/talk.html");
+  await expect(page.locator("#mic")).toBeVisible();
+  let turns = 0;
+  page.on("request", (r) => { if (r.url().includes("/api/turn") && r.method() === "POST") turns++; });
+  for (const [name, clip, sent] of [
+    ["speech at once", { seconds: 9, parts: [["speech", 0, 2.5, 0.35]] }, true],
+    ["one word at once", { seconds: 9, parts: [["speech", 0.05, 0.55, 0.35]] }, true],
+    ["silence, then speech", { seconds: 11, parts: [["speech", 2, 4.5, 0.35]] }, true],
+    ["a click at the start", { seconds: 20, parts: [["click", 0.05, 0, 0.9]] }, false],
+    ["a TV in the room", { seconds: 40, parts: [["tv", 0, 40, 0.2]] }, false],
+  ]) {
+    await page.evaluate((c) => { window.__clip = c; }, clip);
+    const before = turns;
+    await page.click("#mic");
+    await page.waitForFunction(() => state === "listening");
+    await page.waitForFunction(() => state !== "listening", null, { timeout: 60_000 });
+    await page.waitForFunction(() => state === "idle", null, { timeout: 30_000 });
+    expect(turns > before, `${name}: sent`).toBe(sent);
+  }
+  await page.evaluate(() => { window.__clip = null; });
+}
