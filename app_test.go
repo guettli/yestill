@@ -1406,8 +1406,20 @@ func TestPhotoOfTheDay(t *testing.T) {
 	if got.Image == nil || got.Image.Mime != "image/jpeg" || !strings.Contains(got.User, "Zoo mit Oma") {
 		t.Fatalf("model input: image=%v user=%q", got.Image != nil, got.User)
 	}
-	if h := a.talk.history(kid.ID); len(h) != 1 || strings.Contains(h[0].User, "base64") {
-		t.Fatalf("history: %+v", h)
+	if h := a.talk.history(kid.ID); len(h) != 1 || h[0].Image == nil || strings.Contains(h[0].User, "base64") {
+		t.Fatalf("the model keeps seeing the photo, as an image, not as text: %d turns", len(h))
+	}
+	// After deleting, a card left on the screen still starts a friendly conversation.
+	do(t, h, httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/admin/users/%d/day-photo", kid.ID), nil), adminCookie)
+	body.Reset()
+	mw = multipart.NewWriter(&body)
+	_ = mw.WriteField("topic", "foto")
+	_ = mw.Close()
+	req = httptest.NewRequest(http.MethodPost, "/api/turn", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	do(t, h, req, kidCookie)
+	if got.Image != nil || !strings.Contains(got.User, "erlebt") {
+		t.Fatalf("photo gone: %q", got.User)
 	}
 	// Deleting removes the card.
 	do(t, h, httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/admin/users/%d/day-photo", kid.ID), nil), adminCookie)
@@ -1418,3 +1430,22 @@ func TestPhotoOfTheDay(t *testing.T) {
 
 // tinyJPEG is a 1x1 JPEG.
 var tinyJPEG = []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xD9}
+
+func TestPhotoKeptOneDayThenPurged(t *testing.T) {
+	a := testApp(t)
+	u, _ := newUser(t, a, "kid")
+	now := time.Now()
+	_ = a.db.setDayPhoto(u.ID, dayKey(noonDaysAgo(now, 1)), "image/jpeg", tinyJPEG)
+	if img, ago := a.recentPhoto(u.ID); img == nil || ago != 1 || !a.hasRecentPhoto(u.ID) {
+		t.Fatal("an evening photo is still there the next day")
+	}
+	_, _ = a.db.db.Exec(`INSERT INTO day_photos(user_id, day, mime, data) VALUES (?, ?, 'image/jpeg', ?)`, u.ID, dayKey(noonDaysAgo(now, 2)), tinyJPEG)
+	if err := a.db.purgeDayPhotos(now); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	_ = a.db.db.QueryRow(`SELECT COUNT(*) FROM day_photos`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("photos left: %d, want only yesterday's", n)
+	}
+}

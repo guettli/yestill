@@ -262,6 +262,9 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
   await admin.locator(".card", { hasText: "Till" }).locator("[data-act=deletePhoto]").click();
   await expect(admin.locator('.card img[src*="day-photo"]')).toHaveCount(0);
+  await kid.goto("/talk.html");
+  await expect(kid.locator(".topic").first()).toBeVisible();
+  await expect(kid.locator(".topic", { hasText: "Foto" })).toHaveCount(0);
 
   await speechDetection(kid);
 

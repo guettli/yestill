@@ -206,8 +206,15 @@ func memoryContext(loc *locale, mems []memory, today time.Time) string {
 
 func (a *app) summaryLoop() {
 	tick := min(time.Minute, a.cfg.SummaryIdle)
+	last := time.Time{}
 	for range time.Tick(tick) {
 		a.summarizeIdle(context.Background())
+		if time.Since(last) > time.Hour { // photos of past days are not kept
+			if err := a.db.purgeDayPhotos(time.Now()); err != nil {
+				log.Printf("photos: %v", err)
+			}
+			last = time.Now()
+		}
 	}
 }
 

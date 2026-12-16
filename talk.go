@@ -337,7 +337,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if res.Choices != nil {
 		remembered += " " + choicesMarker(res.Choices)
 	}
-	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered, ID: turnID, Unclear: res.Unclear})
+	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered, ID: turnID, Unclear: res.Unclear, Image: in.image})
 	a.talk.setChoices(u.ID, res.Choices)
 	send(turnEvent{Type: "done"})
 	if in.goodbye {
@@ -641,17 +641,19 @@ func (a *app) turnInput(r *http.Request, u *user, loc *locale) (turnInput, strin
 		g := loc.Goodbye
 		return turnInput{shown: g.Emoji + " " + g.Label, model: g.Prompt, goodbye: true}, ""
 	}
-	if id := r.FormValue("topic"); id == loc.PhotoTopic.ID {
-		img := a.todayPhoto(u.ID)
+	if id := r.FormValue("topic"); id != "" && id == loc.PhotoTopic.ID {
+		t := loc.PhotoTopic
+		img, ago := a.recentPhoto(u.ID)
 		if img == nil {
-			return turnInput{}, "unknown topic"
+			// Deleted meanwhile (or a card left over on the screen): talk about the day anyway.
+			return turnInput{shown: t.Emoji + " " + t.Label, model: loc.PhotoGone, newConversation: true}, ""
 		}
-		note, _ := a.db.dayNote(u.ID, dayKey(time.Now()))
+		note, _ := a.db.dayNote(u.ID, dayKey(noonDaysAgo(time.Now(), ago)))
 		if note == "" {
 			note = loc.PhotoNoNote
 		}
-		t := loc.PhotoTopic
-		return turnInput{shown: t.Emoji + " " + t.Label, model: fmt.Sprintf(loc.PhotoFormat, note), newConversation: true, image: img}, ""
+		when := loc.relativeDay(noonDaysAgo(time.Now(), ago), time.Now().In(appLocation))
+		return turnInput{shown: t.Emoji + " " + t.Label, model: fmt.Sprintf(loc.PhotoFormat, when, note), newConversation: true, image: img}, ""
 	}
 	if id := r.FormValue("topic"); id != "" {
 		t := loc.topic(id)
@@ -680,7 +682,7 @@ func (a *app) turnInput(r *http.Request, u *user, loc *locale) (turnInput, strin
 
 func (a *app) topics(w http.ResponseWriter, r *http.Request, u *user) {
 	loc := localeFor(u.Lang)
-	if a.todayPhoto(u.ID) == nil {
+	if loc.PhotoTopic.ID == "" || !a.hasRecentPhoto(u.ID) {
 		writeJSON(w, loc.Topics)
 		return
 	}

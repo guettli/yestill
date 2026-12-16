@@ -326,7 +326,7 @@ func (a *app) adminUsers(w http.ResponseWriter, r *http.Request, _ *user) {
 			httpError(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		out = append(out, adminUser{user: u, TodayNote: t, YesterdayNote: y, Alerts: alerts, HasPhoto: a.todayPhoto(u.ID) != nil})
+		out = append(out, adminUser{user: u, TodayNote: t, YesterdayNote: y, Alerts: alerts, HasPhoto: a.hasRecentPhoto(u.ID)})
 	}
 	writeJSON(w, out)
 }

@@ -190,7 +190,7 @@ func (u *user) WebAuthnDisplayName() string                { return u.Name }
 func (u *user) WebAuthnCredentials() []webauthn.Credential { return u.creds }
 
 func openStore(path string) (*store, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=secure_delete(1)")
 	if err != nil {
 		return nil, err
 	}

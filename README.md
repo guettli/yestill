@@ -151,8 +151,10 @@ danach noch dazu. Mit `CHAT_MODEL=…` lässt sich ein anderes Modell vergleiche
 Im Admin-Bereich können Eltern pro Kind ein Foto von heute hochladen (der Browser verkleinert es
 auf etwa 1024 Pixel). Es wird die erste Themenkarte „📷 Foto“ und bleibt während des Gesprächs
 groß zu sehen. Beim Antippen bekommt das Modell das Foto (kleine Auflösung) zusammen mit der
-Tagesnotiz der Eltern, einmal pro Foto-Gespräch. Fotos liegen nur in der lokalen Datenbank und
-werden nach einer Woche gelöscht; zum Antworten gehen sie an OpenAI.
+Tagesnotiz der Eltern und sieht es während dieses Gesprächs weiter (je etwa 85 Tokens). Ein Foto
+vom Abend ist am nächsten Tag noch da (wie die Tagesnotiz), danach wird es gelöscht. Fotos liegen
+nur in der lokalen Datenbank; zum Antworten gehen sie an OpenAI. Der Browser rechnet das Foto neu,
+dabei fallen Metadaten wie der Aufnahmeort weg.
 
 ### Sprachen
 

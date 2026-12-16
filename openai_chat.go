@@ -53,18 +53,9 @@ func (c *openAIChat) body(system []string, history []chatTurn, user string, img 
 	// One system message; the stable part first so OpenAI's automatic prompt caching can reuse it.
 	msgs := []oaMessage{{Role: "system", Content: strings.Join(system, "\n\n")}}
 	for _, t := range history {
-		msgs = append(msgs, oaMessage{"user", t.User}, oaMessage{"assistant", t.Assistant})
+		msgs = append(msgs, userMessage(t.User, t.Image), oaMessage{"assistant", t.Assistant})
 	}
-	if img == nil {
-		msgs = append(msgs, oaMessage{"user", user})
-	} else {
-		// "low" detail: a small, cheap version of the photo is enough to talk about it.
-		url := "data:" + img.Mime + ";base64," + base64.StdEncoding.EncodeToString(img.Data)
-		msgs = append(msgs, oaMessage{"user", []map[string]any{
-			{"type": "text", "text": user},
-			{"type": "image_url", "image_url": map[string]any{"url": url, "detail": "low"}},
-		}})
-	}
+	msgs = append(msgs, userMessage(user, img))
 	b := map[string]any{"model": c.model, "messages": msgs}
 	if c.effort != "" {
 		b["reasoning_effort"] = c.effort
@@ -177,6 +168,9 @@ func (c *openAIChat) Chat(ctx context.Context, req chatRequest, onText func(stri
 // estimate records rough token counts (about four characters per token) when OpenAI sent none.
 func (c *openAIChat) estimate(ctx context.Context, req chatRequest, out string) {
 	n := len(strings.Join(req.System, "")) + len(req.User)
+	if req.Image != nil {
+		n += 85 * 4 // a low-detail image is about 85 tokens
+	}
 	for _, t := range req.History {
 		n += len(t.User) + len(t.Assistant)
 	}
@@ -230,4 +224,17 @@ func (c *openAIChat) Summarize(ctx context.Context, system, transcript string) (
 		return summary{}, fmt.Errorf("%w: json: %v", errSummaryImpossible, err)
 	}
 	return s, nil
+}
+
+// userMessage is plain text, or text with a photo ("low" detail: a small, cheap version is enough
+// to talk about it, about 85 tokens).
+func userMessage(text string, img *image) oaMessage {
+	if img == nil {
+		return oaMessage{"user", text}
+	}
+	url := "data:" + img.Mime + ";base64," + base64.StdEncoding.EncodeToString(img.Data)
+	return oaMessage{"user", []map[string]any{
+		{"type": "text", "text": text},
+		{"type": "image_url", "image_url": map[string]any{"url": url, "detail": "low"}},
+	}}
 }
