@@ -254,7 +254,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		History: a.talk.history(u.ID),
 		User:    modelText,
 	}
-	if h := req.History; in.audio != nil && len(h) > 0 && sameWords(h[len(h)-1].User, modelText) {
+	if h := req.History; in.audio != nil && len(h) > 0 && isRepeat(h[len(h)-1], modelText) {
 		// Children often repeat on purpose (safe ground, or not sure they were heard): a fresh
 		// answer, never "you said that already".
 		req.User = modelText + "\n" + loc.RepeatHint
@@ -336,7 +336,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if res.Choices != nil {
 		remembered += " " + choicesMarker(res.Choices)
 	}
-	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered, ID: turnID})
+	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered, ID: turnID, Unclear: res.Unclear})
 	a.talk.setChoices(u.ID, res.Choices)
 	send(turnEvent{Type: "done"})
 	if in.goodbye {
@@ -934,11 +934,19 @@ func (t *talker) setGoodbyeDone(userID int64, id string) {
 	t.goodbyes[userID] = id
 }
 
-// sameWords compares two utterances by their words (case, punctuation and an app hint after a
-// line break do not matter).
+// isRepeat says whether the child said the same as in the last turn. Not after an answer that did
+// not understand (saying it again is the right thing then), and not for a one-word answer to a
+// new question ("Ja." to two different questions).
+func isRepeat(last chatTurn, now string) bool {
+	if last.Unclear || !sameWords(last.User, now) {
+		return false
+	}
+	return len(strings.Fields(now)) >= 2 || !strings.Contains(last.Assistant, "?")
+}
+
+// sameWords compares two utterances by their words (case and punctuation do not matter).
 func sameWords(a, b string) bool {
 	norm := func(s string) string {
-		s, _, _ = strings.Cut(s, "\n")
 		var ws []string
 		for _, w := range strings.Fields(s) {
 			if f := foldWord(w); f != "" {

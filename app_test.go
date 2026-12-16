@@ -1337,8 +1337,16 @@ func TestSummaryLabelsTaps(t *testing.T) {
 }
 
 func TestSameWords(t *testing.T) {
-	if !sameWords("Ich hab einen Hund.", "ich hab einen Hund") || !sameWords("Hund!\n[Hinweis der App: …]", "Hund") ||
-		sameWords("Ich hab einen Hund", "Ich hab eine Katze") || sameWords("", "") {
+	if !sameWords("Ich hab einen Hund.", "ich hab einen Hund") || sameWords("Ich hab einen Hund", "Ich hab eine Katze") || sameWords("", "") {
 		t.Fatal("sameWords")
+	}
+	if isRepeat(chatTurn{User: "Ja.", Assistant: "Magst du Katzen?"}, "Ja!") {
+		t.Fatal("a one-word answer to a new question is not a repeat")
+	}
+	if !isRepeat(chatTurn{User: "Ich hab einen Hund.", Assistant: "Toll! Wie heißt er?"}, "Ich hab einen Hund") {
+		t.Fatal("a sentence said again is a repeat")
+	}
+	if isRepeat(chatTurn{User: "Ich will dafe.", Assistant: "Saft oder Waffel?", Unclear: true}, "Ich will dafe.") {
+		t.Fatal("saying it again after 'not understood' is not a repeat")
 	}
 }

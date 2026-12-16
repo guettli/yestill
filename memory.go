@@ -86,7 +86,7 @@ func (a *app) summarizeUser(ctx context.Context, u *user, quietSince time.Time) 
 			// button start with an emoji, which is not something the child did ("👋").
 			who = "Kind (tippt ein Bild)"
 			if !validTap(text) {
-				label := strings.TrimSpace(strings.TrimPrefix(text, strings.Fields(text + " x")[0]))
+				_, label, _ := strings.Cut(text, " ") // "👋 Hallo": emoji, then the label
 				who, text = "Kind (wählt das Thema)", label
 				if label == loc.Goodbye.Label {
 					who, text = "Kind (drückt den Knopf)", label

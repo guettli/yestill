@@ -183,7 +183,7 @@ var evalCases = []evalCase{
 		Checks: []evalCheck{saysAny("Bello", "Hund", "Wau")}},
 	{Name: "Angetippt", History: []chatTurn{{User: "Hund.", Assistant: "[[🐶|Hund]] Ein Hund! Ist Bello groß oder klein? [[wahl:🐘|groß;🐭|klein]]"}},
 		User: fmt.Sprintf(localeFor(defaultLang).TapFormat, "klein"), Checks: []evalCheck{says("klein"), noChoices}},
-	{Name: "Nach Nachfrage", History: []chatTurn{{User: "Ich will dafe.", Assistant: "[[🧃|Saft]] Saft oder Waffel? [[wahl:🧃|Saft;🧇|Waffel]] [[unklar]]"}},
+	{Name: "Nach Nachfrage", History: []chatTurn{{User: "Ich will dafe.", Assistant: "[[🧃|Saft]] Saft oder Waffel? [[wahl:🧃|Saft;🧇|Waffel]]"}}, // the real history has no [[unklar]] (markers are stripped)
 		User: "Saft.", Checks: []evalCheck{says("Saft"), marker("unklar", false), noChoices}},
 	{Name: "Tschüss mit Verlauf", History: []chatTurn{{User: "Feuerwehr.", Assistant: "[[🚒|Feuerwehr]] Tatü tata! Die Feuerwehr ist rot."}},
 		User: localeFor(defaultLang).Goodbye.Prompt, Checks: []evalCheck{says("Till"), says("Feuerwehr"), noQuestion, noChoices}},
