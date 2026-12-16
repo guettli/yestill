@@ -14,6 +14,8 @@
   .prompt { font-size: min(7vw, 2rem); font-weight: 700; text-align: center; max-width: 640px; }
   .big { font-size: min(24vw, 140px); line-height: 1; }
   .clock { width: min(60vw, 240px); height: min(60vw, 240px); }
+  /* A long press must not select text or open the iOS magnifier. */
+  .gchoice, .say, .help, .topic, #again { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .gchoices { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
   .gchoice { min-width: 130px; min-height: 120px; padding: 10px 16px; border-radius: 22px; border: 4px solid var(--border);
     background: var(--card); color: var(--fg); display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -90,12 +92,14 @@ function audioCtx() {
   if (ctx.state !== "running") ctx.resume().catch(() => {});
   return ctx;
 }
-let currentSource = null;
+let currentSource = null, playGen = 0;
 async function play(b64) {
   if (!b64) return;
+  const gen = playGen;
   try {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const buf = await audioCtx().decodeAudioData(bytes.buffer);
+    if (gen !== playGen) return; // stopped while decoding
     if (currentSource) { try { currentSource.stop(); } catch {} }
     await new Promise((resolve) => {
       const src = ctx.createBufferSource();
@@ -110,6 +114,33 @@ async function play(b64) {
   } catch (e) { console.error(e); }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// stopAudio silences whatever plays or is about to play (before the microphone opens).
+function stopAudio() {
+  playGen++;
+  if (currentSource) { try { currentSource.stop(); } catch {} }
+}
+let promptPlaying = false, promptCut = false;
+
+// Tablets: keep the screen on during a round, and wake the audio after the screen was locked.
+let wakeLock = null, wakePending = null;
+async function keepAwake() {
+  if (wakeLock || wakePending || !navigator.wakeLock) return;
+  try {
+    wakePending = navigator.wakeLock.request("screen");
+    const l = await wakePending;
+    l.onrelease = () => { if (wakeLock === l) wakeLock = null; };
+    wakeLock = l;
+    if ($("play").hidden) releaseWake(); // the round ended meanwhile
+  } catch {} finally { wakePending = null; }
+}
+function releaseWake() {
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (ctx && ctx.state !== "running") ctx.resume().catch(() => {});
+  if (!$("play").hidden) keepAwake(); // the lock is released when the page is hidden
+});
 
 // ---- pictures
 function clockSVG(h, m) {
@@ -198,6 +229,8 @@ async function next(fresh) {
   helpAudio = data.helpAudio || null;
   dots(data.count, data.of);
   $("pick").hidden = true; $("end").hidden = true; $("play").hidden = false;
+  keepAwake();
+  promptCut = false;
   const v = $("visual");
   v.innerHTML = "";
   if (current.clock) v.appendChild(clockSVG(current.clock.hour, current.clock.minute));
@@ -232,8 +265,12 @@ async function next(fresh) {
     b.onclick = () => choose(c.id, b);
     box.appendChild(b);
   }
+  const key = current.key;
+  promptPlaying = true;
   await play(promptAudio);
-  box.classList.remove("locked");
+  if (!current || current.key !== key) return; // a newer task took over
+  promptPlaying = false;
+  if (!listening) box.classList.remove("locked"); // "Sag es!" may have cut the question short
 }
 
 async function choose(id, btn) {
@@ -255,7 +292,16 @@ async function choose(id, btn) {
 let listening = false, micDenied = false, abortListening = false;
 async function sayAnswer() {
   const box = $("choices");
-  if (listening || micDenied || box.classList.contains("locked")) return;
+  if (listening) return;
+  if (promptPlaying) {
+    // The child wants to answer while the question is still read: stop it and listen.
+    // 🔁 then plays the whole question again (for stories also the story).
+    promptPlaying = false;
+    promptCut = true;
+    box.classList.remove("locked");
+  }
+  if (micDenied || box.classList.contains("locked")) return;
+  stopAudio(); // nothing the app says may end up in the recording
   listening = true;                 // set before any await: no double recordings
   const key = current.key;          // the task this answer belongs to
   box.classList.add("locked");      // no tapping while listening
@@ -267,7 +313,12 @@ async function sayAnswer() {
     audioCtx();
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    } catch { micDenied = true; btn.hidden = true; return; }
+    } catch {
+      micDenied = true; btn.hidden = true;
+      box.classList.remove("locked"); // tapping is the way now
+      if (current && current.speakOnly) showHelp();
+      return;
+    }
     const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
     recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
@@ -373,6 +424,7 @@ function celebrate() {
 }
 
 function finish() {
+  releaseWake();
   $("play").hidden = true; $("pick").hidden = true; $("end").hidden = false;
   $("stars").textContent = "⭐".repeat(Math.max(1, rightCount)); // only what went well
   dots(0, 0);
@@ -382,12 +434,12 @@ function finish() {
 $("say").onclick = sayAnswer;
 function showHelp() { $("choices").hidden = false; $("help").hidden = true; }
 // Help says the two words ("Ist das ein Hund oder eine Katze?") and shows them written.
-$("help").onclick = () => { audioCtx(); showHelp(); play(helpAudio); };
+$("help").onclick = () => { audioCtx(); if (listening) return; showHelp(); play(helpAudio); };
 
 // The feedback dialog stops a running spoken answer (discarded) and the voice.
 window.feedbackOpened = () => {
   if (listening) abortListening = true;
-  if (currentSource) { try { currentSource.stop(); } catch {} }
+  stopAudio();
 };
 
 // What the feedback button sends along: the current task.
@@ -397,7 +449,7 @@ window.feedbackContext = () => ({
   screen: !$("play").hidden ? "Aufgabe" : !$("end").hidden ? "Ende der Runde" : "Auswahl",
   heard: $("heard").textContent,
 });
-$("again").onclick = () => { audioCtx(); if (listening) return; if (current && !$("play").hidden) play(questionAudio || promptAudio); };
+$("again").onclick = () => { audioCtx(); if (listening) return; if (current && !$("play").hidden) play(promptCut ? promptAudio : questionAudio || promptAudio); };
 $("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
 
 (async () => {

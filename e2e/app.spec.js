@@ -220,6 +220,16 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
 
   // Naming: say the word; the written words are a help.
   await kid.goto("/games.html");
+  // A question that is still being read can be cut short with "Sag es!": it listens at once.
+  await kid.evaluate(() => {
+    window.play = () => new Promise((resolve) => { currentSource = { stop: () => { window.__stopped = true; resolve(); } }; }); // a question that never ends
+  });
+  await kid.locator(".topic", { hasText: "Was ist das?" }).click();
+  await expect(kid.locator("#say")).toBeVisible();
+  await kid.click("#say");
+  await expect(kid.locator("#say")).toHaveClass(/listening/);
+  expect(await kid.evaluate(() => window.__stopped)).toBe(true);
+  await kid.reload();
   await kid.locator(".topic", { hasText: "Was ist das?" }).click();
   await expect(kid.locator("#help")).toBeVisible();
   await expect(kid.locator("#choices")).toBeHidden();
