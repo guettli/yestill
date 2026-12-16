@@ -288,7 +288,14 @@ async function speechDetection(page) {
       src.buffer = buf;
       const dst = ac.createMediaStreamDestination();
       src.connect(dst);
-      src.start();
+      // Start when the page listens (not at getUserMedia), so set-up time does not eat the clip.
+      const go = () => (state === "listening" ? src.start() : setTimeout(go, 1));
+      go();
+      for (const tr of dst.stream.getTracks()) {
+        const stop = tr.stop.bind(tr);
+        tr.stop = () => { stop(); ac.close().catch(() => {}); };
+      }
+      // Note: no echo cancellation, noise suppression or auto gain here, unlike a real microphone.
       return dst.stream;
     };
   });
@@ -296,20 +303,24 @@ async function speechDetection(page) {
   await expect(page.locator("#mic")).toBeVisible();
   let turns = 0;
   page.on("request", (r) => { if (r.url().includes("/api/turn") && r.method() === "POST") turns++; });
-  for (const [name, clip, sent] of [
-    ["speech at once", { seconds: 9, parts: [["speech", 0, 2.5, 0.35]] }, true],
-    ["one word at once", { seconds: 9, parts: [["speech", 0.05, 0.55, 0.35]] }, true],
-    ["silence, then speech", { seconds: 11, parts: [["speech", 2, 4.5, 0.35]] }, true],
-    ["a click at the start", { seconds: 20, parts: [["click", 0.05, 0, 0.9]] }, false],
-    ["a TV in the room", { seconds: 40, parts: [["tv", 0, 40, 0.2]] }, false],
+  // minSecs: the TV must be stopped by the 20 s "never pauses" rule, not by the 15 s wait for speech.
+  for (const [name, clip, sent, minSecs] of [
+    ["speech at once", { seconds: 9, parts: [["speech", 0, 2.5, 0.35]] }, true, 0],
+    ["one word at once", { seconds: 9, parts: [["speech", 0.05, 0.55, 0.35]] }, true, 0],
+    ["soft speech after a while", { seconds: 11, parts: [["speech", 2, 4.5, 0.12]] }, true, 0],
+    ["a click at the start", { seconds: 20, parts: [["click", 0.05, 0, 0.9]] }, false, 0],
+    ["a TV in the room", { seconds: 40, parts: [["tv", 0, 40, 0.2]] }, false, 18],
   ]) {
     await page.evaluate((c) => { window.__clip = c; }, clip);
     const before = turns;
     await page.click("#mic");
     await page.waitForFunction(() => state === "listening");
+    const t0 = Date.now();
     await page.waitForFunction(() => state !== "listening", null, { timeout: 60_000 });
+    const secs = (Date.now() - t0) / 1000;
     await page.waitForFunction(() => state === "idle", null, { timeout: 30_000 });
     expect(turns > before, `${name}: sent`).toBe(sent);
+    expect(secs, `${name}: listened ${secs}s`).toBeGreaterThanOrEqual(minSecs);
   }
   await page.evaluate(() => { window.__clip = null; });
 }
