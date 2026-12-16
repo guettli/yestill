@@ -320,8 +320,9 @@ function watchSilence() {
         loudSince = 0;
       }
       recent.push([t, rms]);
-      while (recent.length && t - recent[0][0] > HOLD) recent.shift();
-      const held = recent.length > 2 && t - recent[0][0] >= HOLD * 0.8 ? Math.min(...recent.map((x) => x[1])) : 0;
+      while (recent.length > 1 && t - recent[1][0] >= HOLD) recent.shift(); // keep one sample at or before t-HOLD
+      // Time based, so slow devices (few animation frames) still see a held level.
+      const held = recent.length >= 2 && t - recent[0][0] >= HOLD * 0.8 ? Math.min(...recent.map((x) => x[1])) : 0;
       if (!heardSpeech && held > peak) { peak = held; peakAt = t; }
       if (!heardSpeech && peak > threshold && peak > noiseFloor * 3) { // spoke right away
         heardSpeech = true;
