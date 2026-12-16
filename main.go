@@ -213,6 +213,10 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/users/{id}/report", a.requireAdmin(a.adminReport))
 	mux.HandleFunc("GET /api/admin/users/{id}/usage", a.requireAdmin(a.adminUsage))
 	mux.HandleFunc("POST /api/admin/users/{id}/day-note", a.requireAdmin(a.adminSetDayNote))
+	mux.HandleFunc("POST /api/admin/users/{id}/day-photo", a.requireAdmin(a.adminSetDayPhoto))
+	mux.HandleFunc("DELETE /api/admin/users/{id}/day-photo", a.requireAdmin(a.adminDeleteDayPhoto))
+	mux.HandleFunc("GET /api/admin/users/{id}/day-photo", a.requireAdmin(a.adminDayPhoto))
+	mux.HandleFunc("GET /api/photo/today", a.requireApproved(a.childPhoto))
 	mux.HandleFunc("POST /api/admin/memories/{id}/delete", a.requireAdmin(a.adminDeleteMemory))
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })

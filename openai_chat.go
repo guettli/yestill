@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,7 +30,7 @@ func newOpenAIChat(cfg config) *openAIChat {
 
 type oaMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"` // text, or parts with an image
 }
 
 type oaUsage struct {
@@ -48,13 +49,22 @@ func (u *oaUsage) record(ctx context.Context) {
 	usageFrom(ctx).addTokens(u.PromptTokens-cached, cached, 0, u.CompletionTokens)
 }
 
-func (c *openAIChat) body(system []string, history []chatTurn, user string, extra map[string]any) map[string]any {
+func (c *openAIChat) body(system []string, history []chatTurn, user string, img *image, extra map[string]any) map[string]any {
 	// One system message; the stable part first so OpenAI's automatic prompt caching can reuse it.
 	msgs := []oaMessage{{Role: "system", Content: strings.Join(system, "\n\n")}}
 	for _, t := range history {
 		msgs = append(msgs, oaMessage{"user", t.User}, oaMessage{"assistant", t.Assistant})
 	}
-	msgs = append(msgs, oaMessage{"user", user})
+	if img == nil {
+		msgs = append(msgs, oaMessage{"user", user})
+	} else {
+		// "low" detail: a small, cheap version of the photo is enough to talk about it.
+		url := "data:" + img.Mime + ";base64," + base64.StdEncoding.EncodeToString(img.Data)
+		msgs = append(msgs, oaMessage{"user", []map[string]any{
+			{"type": "text", "text": user},
+			{"type": "image_url", "image_url": map[string]any{"url": url, "detail": "low"}},
+		}})
+	}
 	b := map[string]any{"model": c.model, "messages": msgs}
 	if c.effort != "" {
 		b["reasoning_effort"] = c.effort
@@ -87,7 +97,7 @@ func (c *openAIChat) post(ctx context.Context, body map[string]any) (*http.Respo
 
 // Chat streams the answer (server-sent events) and returns the full text.
 func (c *openAIChat) Chat(ctx context.Context, req chatRequest, onText func(string)) (string, bool, error) {
-	resp, err := c.post(ctx, c.body(req.System, req.History, req.User, map[string]any{
+	resp, err := c.post(ctx, c.body(req.System, req.History, req.User, req.Image, map[string]any{
 		"stream":                true,
 		"stream_options":        map[string]any{"include_usage": true},
 		"max_completion_tokens": 2048, // answers are short; reasoning tokens count too. reply() caps the spoken part
@@ -185,7 +195,7 @@ func (c *openAIChat) Summarize(ctx context.Context, system, transcript string) (
 		"required":             []string{"memories", "parent_note", "new_words"},
 		"additionalProperties": false,
 	}
-	resp, err := c.post(ctx, c.body([]string{system}, nil, transcript, map[string]any{
+	resp, err := c.post(ctx, c.body([]string{system}, nil, transcript, nil, map[string]any{
 		"max_completion_tokens": 8192,
 		"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{
 			"name": "summary", "strict": true, "schema": schema}},

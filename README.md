@@ -146,6 +146,14 @@ zuerst. Die Antworten im Wortlaut landen in `eval-<Zeit>.txt`. Kostet je nach Mo
 einen Euro. Geprüft wird die rohe Antwort des Modells; die Kürzung und der Ersatzsatz der App kommen
 danach noch dazu. Mit `CHAT_MODEL=…` lässt sich ein anderes Modell vergleichen.
 
+### Foto von heute
+
+Im Admin-Bereich können Eltern pro Kind ein Foto von heute hochladen (der Browser verkleinert es
+auf etwa 1024 Pixel). Es wird die erste Themenkarte „📷 Foto“ und bleibt während des Gesprächs
+groß zu sehen. Beim Antippen bekommt das Modell das Foto (kleine Auflösung) zusammen mit der
+Tagesnotiz der Eltern, einmal pro Foto-Gespräch. Fotos liegen nur in der lokalen Datenbank und
+werden nach einer Woche gelöscht; zum Antworten gehen sie an OpenAI.
+
 ### Sprachen
 
 Alles Sprachabhängige (Prompts, Themenkarten, Stimme, Meldungen) steckt in `lang.go`

@@ -27,6 +27,9 @@ type locale struct {
 	DaysAgo            func(days int) string
 	Topics             []topic
 	Goodbye            topic // the "Tschüss" button
+	PhotoTopic         topic // the photo of the day (shown only when there is one)
+	PhotoFormat        string
+	PhotoNoNote        string
 	GoodbyeEmpty       topic // goodbye without a conversation to recall
 	GoodbyeShort       string
 	TopicFormat        string // label, topic prompt
@@ -171,6 +174,12 @@ Schreib auf Deutsch:
 			{ID: "spielen", Emoji: "⚽", Label: "Spielen", Prompt: "Wähle ein Spiel oder Spielzeug, das das Kind mag."},
 			{ID: "familie", Emoji: "🏠", Label: "Familie", Prompt: "Nenne nur Menschen oder Tiere, die du aus dem Profil kennst, sonst sprich allgemein über Mama oder Papa. Erfinde keine Namen."},
 		},
+		PhotoTopic: topic{ID: "foto", Emoji: "📷", Label: "Foto"},
+		PhotoFormat: "[Das Kind hat das Foto von heute angetippt (es ist mitgeschickt). Die Eltern schreiben dazu: „%s“ " +
+			"Sprich mit dem Kind über das Foto: nenne ein Ding darauf beim Namen und nimm dafür den Bild-Marker, dann eine " +
+			"Entweder-oder-Frage oder eine kurze Einladung zum Erzählen. Höchstens zwei kurze Sätze. Erfinde nichts, was " +
+			"nicht auf dem Foto zu sehen ist oder die Eltern nicht schreiben.]",
+		PhotoNoNote: "(nichts)",
 		Goodbye: topic{ID: "tschuess", Emoji: "👋", Label: "Tschüss",
 			Prompt: "[Hinweis der App: Das Kind möchte Tschüss sagen, das Gespräch ist zu Ende. Verabschiede dich herzlich mit seinem Namen. " +
 				"Nenne ein oder zwei schöne Dinge aus diesem Gespräch beim Namen und nimm für das schönste den Bild-Marker. " +

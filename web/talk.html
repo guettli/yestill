@@ -35,6 +35,7 @@
 
   <div class="talk">
     <div class="stage">
+    <img id="photo" alt="Foto von heute" hidden>
     <figure id="picture" hidden>
       <div id="pictureEmoji" aria-hidden="true"></div>
       <figcaption id="pictureWord"></figcaption>
@@ -100,6 +101,12 @@ function rememberPicture(emoji, word) {
   if (!emoji || !word || sessionPictures.some((p) => p.word === word)) return;
   sessionPictures.push({ emoji, word });
   if (sessionPictures.length > 5) sessionPictures.shift();
+}
+
+function showPhoto(show) {
+  const p = $("photo");
+  if (show) p.src = "/api/photo/today?" + Date.now();
+  p.hidden = !show;
 }
 
 function showPicture(emoji, word) {
@@ -431,6 +438,13 @@ function showTopics(show) {
       b.className = "topic";
       b.innerHTML = `<span class="topic-emoji"></span><span class="topic-label"></span>`;
       b.querySelector(".topic-emoji").textContent = t.emoji;
+      if (t.id === "foto") { // the photo of the day: the photo itself is the card
+        const img = document.createElement("img");
+        img.src = "/api/photo/today?" + Date.now();
+        img.alt = "";
+        img.className = "topic-photo";
+        b.querySelector(".topic-emoji").replaceWith(img);
+      }
       b.querySelector(".topic-label").textContent = t.label;
       b.onclick = () => {
         if (state !== "idle") return;
@@ -439,6 +453,7 @@ function showTopics(show) {
         audioCtx();
         keepAwake();
         stopPlayback();
+        showPhoto(t.id === "foto"); // the photo stays big during its conversation
         const fd = new FormData();
         fd.append("topic", t.id);
         sendTurn(fd);
@@ -752,6 +767,7 @@ $("restart").onclick = async () => {
   lastReply = [];
   collecting = null;
   $("picture").hidden = true;
+  showPhoto(false);
   showChoices(null);
   pendingChoices = null;
   showTopics(true);

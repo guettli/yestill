@@ -126,6 +126,13 @@ var migrations = []string{
 		done    INTEGER NOT NULL DEFAULT 0
 	 );
 	 ALTER TABLE users ADD COLUMN show_feedback INTEGER NOT NULL DEFAULT 1;`,
+	`CREATE TABLE day_photos (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		day     TEXT NOT NULL,
+		mime    TEXT NOT NULL,
+		data    BLOB NOT NULL,
+		PRIMARY KEY (user_id, day)
+	);`,
 }
 
 func migrate(db *sql.DB) error {

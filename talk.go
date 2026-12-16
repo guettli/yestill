@@ -143,7 +143,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	// A turn is either a recording, a tapped topic card, or a tapped word (picture choice).
-	in, msg := a.turnInput(r, loc)
+	in, msg := a.turnInput(r, u, loc)
 	if msg != "" {
 		httpError(w, msg, http.StatusBadRequest)
 		return
@@ -253,6 +253,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu, mems, now, days)...),
 		History: a.talk.history(u.ID),
 		User:    modelText,
+		Image:   in.image,
 	}
 	if h := req.History; in.audio != nil && len(h) > 0 && isRepeat(h[len(h)-1], modelText) {
 		// Children often repeat on purpose (safe ground, or not sure they were heard): a fresh
@@ -632,12 +633,25 @@ type turnInput struct {
 	newConversation bool
 	goodbye         bool   // the child said goodbye: end the conversation
 	tapped          string // a picture choice the child tapped
+	image           *image // the photo of the day, shown to the model
 }
 
-func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
+func (a *app) turnInput(r *http.Request, u *user, loc *locale) (turnInput, string) {
 	if r.FormValue("goodbye") == "1" {
 		g := loc.Goodbye
 		return turnInput{shown: g.Emoji + " " + g.Label, model: g.Prompt, goodbye: true}, ""
+	}
+	if id := r.FormValue("topic"); id == loc.PhotoTopic.ID {
+		img := a.todayPhoto(u.ID)
+		if img == nil {
+			return turnInput{}, "unknown topic"
+		}
+		note, _ := a.db.dayNote(u.ID, dayKey(time.Now()))
+		if note == "" {
+			note = loc.PhotoNoNote
+		}
+		t := loc.PhotoTopic
+		return turnInput{shown: t.Emoji + " " + t.Label, model: fmt.Sprintf(loc.PhotoFormat, note), newConversation: true, image: img}, ""
 	}
 	if id := r.FormValue("topic"); id != "" {
 		t := loc.topic(id)
@@ -665,7 +679,13 @@ func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
 }
 
 func (a *app) topics(w http.ResponseWriter, r *http.Request, u *user) {
-	writeJSON(w, localeFor(u.Lang).Topics)
+	loc := localeFor(u.Lang)
+	if a.todayPhoto(u.ID) == nil {
+		writeJSON(w, loc.Topics)
+		return
+	}
+	// The photo of the day comes first: the child's own day is the best topic.
+	writeJSON(w, append([]topic{loc.PhotoTopic}, loc.Topics...))
 }
 
 // validTap accepts a short word or phrase as shown on a picture: letters, spaces and hyphens,

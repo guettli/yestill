@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -1350,3 +1351,70 @@ func TestSameWords(t *testing.T) {
 		t.Fatal("saying it again after 'not understood' is not a repeat")
 	}
 }
+
+func TestPhotoOfTheDay(t *testing.T) {
+	a := testApp(t)
+	_, adminCookie := newUser(t, a, "papa")
+	kid, kidCookie := newUser(t, a, "kid")
+	_ = a.db.updateUser(kid.ID, userUpdate{Approved: ptr(true)})
+	h := a.routes()
+	topics := func() string {
+		return do(t, h, httptest.NewRequest(http.MethodGet, "/api/topics", nil), kidCookie).Body.String()
+	}
+	if strings.Contains(topics(), `"foto"`) {
+		t.Fatal("no photo: no photo card")
+	}
+	// Not an image: refused.
+	upload := func(data []byte, cookie *http.Cookie) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		fw, _ := mw.CreateFormFile("photo", "p.jpg")
+		_, _ = fw.Write(data)
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/admin/users/%d/day-photo", kid.ID), &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		return do(t, h, req, cookie)
+	}
+	if rec := upload([]byte("<html>"), adminCookie); rec.Code != http.StatusBadRequest {
+		t.Fatalf("html as photo: %d", rec.Code)
+	}
+	if rec := upload(tinyJPEG, kidCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("children cannot upload: %d", rec.Code)
+	}
+	if rec := upload(tinyJPEG, adminCookie); rec.Code != http.StatusOK {
+		t.Fatalf("upload: %d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(topics(), `"foto"`) {
+		t.Fatal("photo card missing")
+	}
+	if rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/photo/today", nil), kidCookie); rec.Code != 200 || rec.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("child photo: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	// Tapping the card sends the photo and the parents' note to the model.
+	_ = a.db.setDayNote(kid.ID, dayKey(time.Now()), "Zoo mit Oma")
+	var got chatRequest
+	a.talk.chat = recordingChat{&got}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("topic", "foto")
+	_ = mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/turn", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if rec := do(t, h, req, kidCookie); !strings.Contains(rec.Body.String(), "Hallo") {
+		t.Fatalf("turn: %s", rec.Body)
+	}
+	if got.Image == nil || got.Image.Mime != "image/jpeg" || !strings.Contains(got.User, "Zoo mit Oma") {
+		t.Fatalf("model input: image=%v user=%q", got.Image != nil, got.User)
+	}
+	if h := a.talk.history(kid.ID); len(h) != 1 || strings.Contains(h[0].User, "base64") {
+		t.Fatalf("history: %+v", h)
+	}
+	// Deleting removes the card.
+	do(t, h, httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/api/admin/users/%d/day-photo", kid.ID), nil), adminCookie)
+	if strings.Contains(topics(), `"foto"`) {
+		t.Fatal("deleted photo still a card")
+	}
+}
+
+// tinyJPEG is a 1x1 JPEG.
+var tinyJPEG = []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xD9}

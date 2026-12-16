@@ -62,6 +62,13 @@ function card(u) {
     <label class="muted">Heute erlebt (gilt heute und morgen als „gestern“; hilft der KI zu verstehen, was das Kind meint)</label>
     <textarea rows="2" name="todayNote" maxlength="500" placeholder="Zoo mit Oma. Elefant war riesig. Pommes gegessen.">${esc(u.todayNote || "")}</textarea>
     <div class="row" style="margin:6px 0 12px"><button data-act="saveNote">Heute speichern</button><span class="muted noteSaved"></span></div>
+    <label class="muted">Foto von heute (wird die Karte „📷 Foto“; der Text oben ist die Beschreibung; nach einer Woche gelöscht)</label>
+    <div class="row" style="margin:6px 0 12px">
+      ${u.hasPhoto ? `<img src="/api/admin/users/${u.id}/day-photo?${Date.now()}" alt="" style="height:64px;border-radius:8px">` : ""}
+      <label class="button"><input type="file" accept="image/*" name="photo" style="display:none">${u.hasPhoto ? "Anderes Foto" : "Foto wählen"}</label>
+      ${u.hasPhoto ? `<button data-act="deletePhoto">Foto löschen</button>` : ""}
+      <span class="muted photoSaved"></span>
+    </div>
     ${u.yesterdayNote ? `<div class="row muted" style="margin-bottom:12px"><span>Gestern: ${esc(u.yesterdayNote)}</span><button data-act="deleteYesterday">Löschen</button></div>` : ""}
     <label class="muted">Profil (was die KI über das Kind weiß)</label>
     <textarea rows="6" name="profile" placeholder="${esc(profileHint)}">${esc(u.profile || "")}</textarea>
@@ -117,6 +124,22 @@ function card(u) {
       await api(`/api/admin/users/${u.id}/day-note`, { text: q("[name=todayNote]").value });
       q(".noteSaved").textContent = "gespeichert";
     } catch (e) { $("err").textContent = e.message; }
+  };
+  q("[name=photo]").onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    q(".photoSaved").textContent = "wird hochgeladen …";
+    try {
+      const fd = new FormData();
+      fd.append("photo", await shrinkPhoto(f), "photo.jpg");
+      const res = await fetch(`/api/admin/users/${u.id}/day-photo`, { method: "POST", body: fd });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+      load();
+    } catch (err) { q(".photoSaved").textContent = ""; $("err").textContent = err.message; }
+  };
+  const delP = q('[data-act=deletePhoto]');
+  if (delP) delP.onclick = async () => {
+    try { await fetch(`/api/admin/users/${u.id}/day-photo`, { method: "DELETE" }); load(); } catch (e) { $("err").textContent = e.message; }
   };
   const delY = q('[data-act=deleteYesterday]');
   if (delY) delY.onclick = async () => {
@@ -249,6 +272,17 @@ async function loadFeedback() {
 $("fbAll").onclick = () => { showDone = !showDone; $("fbAll").textContent = showDone ? "Erledigte ausblenden" : "Erledigte zeigen"; loadFeedback(); };
 loadFeedback();
 load();
+
+// shrinkPhoto scales a photo to at most 1024 px and encodes it as JPEG (phone photos are large).
+async function shrinkPhoto(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const scale = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale);
+  c.height = Math.round(bmp.height * scale);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error("Foto nicht lesbar"))), "image/jpeg", 0.85));
+}
 </script>
 </body>
 </html>

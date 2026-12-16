@@ -40,6 +40,12 @@ type chatRequest struct {
 	System  []string // first block is stable (cached), later blocks vary per child
 	History []chatTurn
 	User    string
+	Image   *image // shown to the model with User (the photo of the day), not kept in history
+}
+
+type image struct {
+	Mime string
+	Data []byte
 }
 
 type chatter interface {
