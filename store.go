@@ -126,6 +126,13 @@ var migrations = []string{
 		done    INTEGER NOT NULL DEFAULT 0
 	 );
 	 ALTER TABLE users ADD COLUMN show_feedback INTEGER NOT NULL DEFAULT 1;`,
+	`CREATE TABLE day_photos (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		day     TEXT NOT NULL,
+		mime    TEXT NOT NULL,
+		data    BLOB NOT NULL,
+		PRIMARY KEY (user_id, day)
+	);`,
 }
 
 func migrate(db *sql.DB) error {
@@ -183,7 +190,7 @@ func (u *user) WebAuthnDisplayName() string                { return u.Name }
 func (u *user) WebAuthnCredentials() []webauthn.Credential { return u.creds }
 
 func openStore(path string) (*store, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=secure_delete(1)")
 	if err != nil {
 		return nil, err
 	}

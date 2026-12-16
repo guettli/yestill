@@ -248,6 +248,24 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(admin.locator("#feedback")).toContainText("/talk.html");
   if (process.env.SCREENSHOTS) await kid.screenshot({ path: `${process.env.SCREENSHOTS}/feedback-talk.png` });
 
+  // Photo of the day: the parent adds a photo, it becomes the first topic card and stays big.
+  await admin.goto("/admin.html");
+  const photoCard = admin.locator(".card", { hasText: "Till" });
+  await photoCard.locator("[name=photo]").setInputFiles({ name: "zoo.png", mimeType: "image/png", buffer: Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==", "base64") });
+  await expect(admin.locator('.card img[src*="day-photo"]')).toBeVisible();
+  await kid.goto("/talk.html");
+  await expect(kid.locator(".topic").first()).toContainText("Foto");
+  await expect(kid.locator(".topic .topic-photo")).toBeVisible();
+  await kid.locator(".topic", { hasText: "Foto" }).click();
+  await expect(kid.locator("#photo")).toBeVisible();
+  await expect(kid.locator("#status")).toHaveText("Du bist dran!", { timeout: 15_000 });
+  await admin.locator(".card", { hasText: "Till" }).locator("[data-act=deletePhoto]").click();
+  await expect(admin.locator('.card img[src*="day-photo"]')).toHaveCount(0);
+  await kid.goto("/talk.html");
+  await expect(kid.locator(".topic").first()).toBeVisible();
+  await expect(kid.locator(".topic", { hasText: "Foto" })).toHaveCount(0);
+
   await speechDetection(kid);
 
   // Passkey login works after logout.

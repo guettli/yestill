@@ -35,6 +35,7 @@
 
   <div class="talk">
     <div class="stage">
+    <img id="photo" alt="Foto von heute" hidden>
     <figure id="picture" hidden>
       <div id="pictureEmoji" aria-hidden="true"></div>
       <figcaption id="pictureWord"></figcaption>
@@ -102,6 +103,13 @@ function rememberPicture(emoji, word) {
   if (sessionPictures.length > 5) sessionPictures.shift();
 }
 
+function showPhoto(show) {
+  const p = $("photo");
+  p.onerror = () => { p.hidden = true; };
+  if (show) p.src = "/api/photo/today?" + Date.now();
+  p.hidden = !show;
+}
+
 function showPicture(emoji, word) {
   if (!emoji) { $("picture").hidden = true; return; }
   if (!(turnAbort && turnAbort.goodbye)) rememberPicture(emoji, word);
@@ -143,7 +151,15 @@ function audioCtx() {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && ctx && ctx.state !== "running") ctx.resume().catch(() => {});
+  // Back after a while (maybe the next day): the photo card may have come or gone.
+  if (document.visibilityState === "visible" && !$("topics").hidden) reloadTopics().then(() => showTopics(true));
 });
+
+// reloadTopics fetches the cards again (the photo of the day comes and goes).
+async function reloadTopics() {
+  topics = await api("/api/topics").catch(() => topics);
+  $("topics").innerHTML = "";
+}
 
 // Settings from the admin (per child); defaults until /api/me answers.
 const settings = { pauseSeconds: 2.5, waitSeconds: 15, tempo: "langsam", sessionMinutes: 10 };
@@ -431,6 +447,14 @@ function showTopics(show) {
       b.className = "topic";
       b.innerHTML = `<span class="topic-emoji"></span><span class="topic-label"></span>`;
       b.querySelector(".topic-emoji").textContent = t.emoji;
+      if (t.id === "foto") { // the photo of the day: the photo itself is the card
+        const img = document.createElement("img");
+        img.src = "/api/photo/today?" + Date.now();
+        img.alt = "";
+        img.className = "topic-photo";
+        img.onerror = () => b.remove(); // the photo is gone: no broken card
+        b.querySelector(".topic-emoji").replaceWith(img);
+      }
       b.querySelector(".topic-label").textContent = t.label;
       b.onclick = () => {
         if (state !== "idle") return;
@@ -439,6 +463,7 @@ function showTopics(show) {
         audioCtx();
         keepAwake();
         stopPlayback();
+        showPhoto(t.id === "foto"); // the photo stays big during its conversation
         const fd = new FormData();
         fd.append("topic", t.id);
         sendTurn(fd);
@@ -752,8 +777,10 @@ $("restart").onclick = async () => {
   lastReply = [];
   collecting = null;
   $("picture").hidden = true;
+  showPhoto(false);
   showChoices(null);
   pendingChoices = null;
+  await reloadTopics();
   showTopics(true);
   $("replay").hidden = true;
   $("parentMenu").hidden = true;

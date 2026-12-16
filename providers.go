@@ -34,12 +34,19 @@ type chatTurn struct {
 	Assistant string
 	ID        string // client turn id, to recognise a resent turn
 	Unclear   bool   // the answer said it did not understand (not sent to the model)
+	Image     *image // the photo of the day with this turn: the model keeps seeing it
 }
 
 type chatRequest struct {
 	System  []string // first block is stable (cached), later blocks vary per child
 	History []chatTurn
 	User    string
+	Image   *image // shown to the model with User (the photo of the day)
+}
+
+type image struct {
+	Mime string
+	Data []byte
 }
 
 type chatter interface {

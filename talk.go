@@ -143,7 +143,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	// A turn is either a recording, a tapped topic card, or a tapped word (picture choice).
-	in, msg := a.turnInput(r, loc)
+	in, msg := a.turnInput(r, u, loc)
 	if msg != "" {
 		httpError(w, msg, http.StatusBadRequest)
 		return
@@ -253,6 +253,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		System:  append([]string{loc.SystemPrompt}, childContext(loc, u, mlu, mems, now, days)...),
 		History: a.talk.history(u.ID),
 		User:    modelText,
+		Image:   in.image,
 	}
 	if h := req.History; in.audio != nil && len(h) > 0 && isRepeat(h[len(h)-1], modelText) {
 		// Children often repeat on purpose (safe ground, or not sure they were heard): a fresh
@@ -336,7 +337,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 	if res.Choices != nil {
 		remembered += " " + choicesMarker(res.Choices)
 	}
-	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered, ID: turnID, Unclear: res.Unclear})
+	a.talk.remember(u.ID, chatTurn{User: modelText, Assistant: remembered, ID: turnID, Unclear: res.Unclear, Image: in.image})
 	a.talk.setChoices(u.ID, res.Choices)
 	send(turnEvent{Type: "done"})
 	if in.goodbye {
@@ -632,12 +633,27 @@ type turnInput struct {
 	newConversation bool
 	goodbye         bool   // the child said goodbye: end the conversation
 	tapped          string // a picture choice the child tapped
+	image           *image // the photo of the day, shown to the model
 }
 
-func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
+func (a *app) turnInput(r *http.Request, u *user, loc *locale) (turnInput, string) {
 	if r.FormValue("goodbye") == "1" {
 		g := loc.Goodbye
 		return turnInput{shown: g.Emoji + " " + g.Label, model: g.Prompt, goodbye: true}, ""
+	}
+	if id := r.FormValue("topic"); id != "" && id == loc.PhotoTopic.ID {
+		t := loc.PhotoTopic
+		img, ago := a.recentPhoto(u.ID)
+		if img == nil {
+			// Deleted meanwhile (or a card left over on the screen): talk about the day anyway.
+			return turnInput{shown: t.Emoji + " " + t.Label, model: loc.PhotoGone, newConversation: true}, ""
+		}
+		note, _ := a.db.dayNote(u.ID, dayKey(noonDaysAgo(time.Now(), ago)))
+		if note == "" {
+			note = loc.PhotoNoNote
+		}
+		when := loc.relativeDay(noonDaysAgo(time.Now(), ago), time.Now().In(appLocation))
+		return turnInput{shown: t.Emoji + " " + t.Label, model: fmt.Sprintf(loc.PhotoFormat, when, note), newConversation: true, image: img}, ""
 	}
 	if id := r.FormValue("topic"); id != "" {
 		t := loc.topic(id)
@@ -665,7 +681,13 @@ func (a *app) turnInput(r *http.Request, loc *locale) (turnInput, string) {
 }
 
 func (a *app) topics(w http.ResponseWriter, r *http.Request, u *user) {
-	writeJSON(w, localeFor(u.Lang).Topics)
+	loc := localeFor(u.Lang)
+	if loc.PhotoTopic.ID == "" || !a.hasRecentPhoto(u.ID) {
+		writeJSON(w, loc.Topics)
+		return
+	}
+	// The photo of the day comes first: the child's own day is the best topic.
+	writeJSON(w, append([]topic{loc.PhotoTopic}, loc.Topics...))
 }
 
 // validTap accepts a short word or phrase as shown on a picture: letters, spaces and hyphens,
