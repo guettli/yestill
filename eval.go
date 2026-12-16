@@ -223,6 +223,9 @@ func runEval(cfg config, runs int, out io.Writer, dir string) error {
 	}
 	defer raw.Close()
 	failed, total := 0, 0
+	sum := &usage{}
+	var latency time.Duration
+	calls, timed := 0, 0
 	for _, c := range evalCases {
 		for run := 1; run <= runs; run++ {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -270,7 +273,18 @@ func runEval(cfg config, runs int, out io.Writer, dir string) error {
 			}
 			fmt.Fprintf(out, "%-22s %d  %5.1fs  in=%d cache=%d out=%d  %s\n", c.Name, run, first.Seconds(),
 				use.InputTokens, use.CacheRead, use.OutputTokens, status)
+			sum.addTokens(use.InputTokens, use.CacheRead, use.CacheWrite, use.OutputTokens)
+			calls++
+			if first > 0 {
+				latency += first
+				timed++
+			}
 		}
+	}
+	if calls > 0 {
+		fmt.Fprintf(out, "\nTokens pro Antwort im Schnitt: neu %d, aus Cache %d, in den Cache %d, Ausgabe %d; erstes Wort nach %.1fs\n",
+			sum.InputTokens/int64(calls), sum.CacheRead/int64(calls), sum.CacheWrite/int64(calls), sum.OutputTokens/int64(calls),
+			latency.Seconds()/float64(max(1, timed)))
 	}
 	fmt.Fprintf(out, "\n%d von %d Prüfungen bestanden. Antworten im Wortlaut: %s\n", total-failed, total, raw.Name())
 	if failed > 0 {

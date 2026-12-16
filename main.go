@@ -99,7 +99,7 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "-eval" {
 		// Check the prompt against the real model (see eval.go).
-		if err := runEval(cfg, 3, os.Stdout, "."); err != nil {
+		if err := runEval(cfg, max(1, envInt("EVAL_RUNS", 3)), os.Stdout, "."); err != nil {
 			log.Fatal(err)
 		}
 		return

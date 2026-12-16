@@ -227,7 +227,7 @@ async function keepAwake() {
 }
 
 // ---- recording with automatic stop after a pause
-let stream, recorder, chunks, maxTimer, rafId, heardSpeech;
+let stream, recorder, chunks, maxTimer, rafId, heardSpeech, anyLoud;
 
 function pickMime() {
   for (const m of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]) {
@@ -280,8 +280,20 @@ function watchSilence() {
   source.connect(analyser);
   const data = new Uint8Array(analyser.fftSize);
   const started = performance.now();
-  let quietSince = started, noiseFloor = 0, samples = 0;
+  // Speech detection that copes with a child who talks the moment the button is pressed, with a
+  // click or the app's chime at the start, and with a TV in the room:
+  // - the first 350 ms are not judged (mic pop, tap, the end of the chime);
+  // - background = the quietest *smoothed* level so far, rising slowly (time based), so short gaps
+  //   between a TV's words do not pull it down;
+  // - speech = about 100 ms above the background, never a single loud frame; speech in the first
+  //   moments counts as soon as a quieter moment shows it was louder than the room;
+  // - 20 s of "speech" without any pause is noise, not a child: discarded.
+  const GRACE = 350, HOLD = 100, NOISE_MS = 20000;
+  let quietSince = started, last = started, level = 0, noiseFloor = Infinity;
+  let loudSince = 0, peak = 0, peakAt = started, speechStart = 0;
+  const recent = []; // raw levels of the last HOLD ms: their minimum is a level that held
   heardSpeech = false;
+  anyLoud = false; // any loud moment at all: enough when the child stops the recording himself
   const tick = () => {
     if (state !== "listening") { source.disconnect(); return; }
     analyser.getByteTimeDomainData(data);
@@ -289,12 +301,37 @@ function watchSilence() {
     for (const v of data) sum += (v - 128) * (v - 128);
     const rms = Math.sqrt(sum / data.length);
     const t = performance.now();
-    if (t - started < 300) {
-      // Calibrate on the background noise before the child starts.
-      noiseFloor = (noiseFloor * samples + rms) / ++samples;
-    } else if (rms > Math.max(6, noiseFloor * 2.5 + 2)) {
-      heardSpeech = true;
-      quietSince = t;
+    const dt = Math.min(200, t - last);
+    last = t;
+    level += (rms - level) * (1 - Math.exp(-dt / 150));
+    if (t - started > 100 && rms > 6) anyLoud = true;
+    if (t - started >= GRACE && rms >= 0.5) {
+      noiseFloor = level < noiseFloor ? level : noiseFloor + (level - noiseFloor) * (1 - Math.exp(-dt / 3000));
+      const threshold = Math.max(6, noiseFloor * 2.5 + 2);
+      if (rms > threshold) {
+        if (!loudSince) loudSince = t;
+        if (heardSpeech) quietSince = t; // still talking
+        if (t - loudSince >= HOLD) {
+          if (!heardSpeech) speechStart = t;
+          heardSpeech = true;
+          quietSince = t;
+        }
+      } else {
+        loudSince = 0;
+      }
+      recent.push([t, rms]);
+      while (recent.length && t - recent[0][0] > HOLD) recent.shift();
+      const held = recent.length > 2 && t - recent[0][0] >= HOLD * 0.8 ? Math.min(...recent.map((x) => x[1])) : 0;
+      if (!heardSpeech && held > peak) { peak = held; peakAt = t; }
+      if (!heardSpeech && peak > threshold && peak > noiseFloor * 3) { // spoke right away
+        heardSpeech = true;
+        speechStart = quietSince = peakAt;
+      }
+      if (heardSpeech && t - quietSince < 100 && t - speechStart > NOISE_MS) {
+        heardSpeech = false; // never paused: TV or noise, not a child
+        stopListening();
+        return;
+      }
     }
     const pause = settings.pauseSeconds * 1000;
     // Before the first word, wait long: children often need time to start.
@@ -643,7 +680,12 @@ async function readEvents(res) {
 
 mic.onclick = () => {
   if (state === "idle") { startListening(); return; }
-  if (state === "listening") { stopListening(); return; }
+  if (state === "listening") {
+    // The child pressed stop: he meant to say something, so one loud moment is enough.
+    if (anyLoud) heardSpeech = true;
+    stopListening();
+    return;
+  }
   // The child may interrupt: stop talking and listen.
   if (state === "speaking") {
     interruptPlayback();
