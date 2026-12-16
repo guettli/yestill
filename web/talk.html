@@ -280,7 +280,10 @@ function watchSilence() {
   source.connect(analyser);
   const data = new Uint8Array(analyser.fftSize);
   const started = performance.now();
-  let quietSince = started, noiseFloor = 0, samples = 0;
+  // The background noise is the quietest level so far (rising only slowly), so a child who talks
+  // the moment the button is pressed is not taken for noise. The loudest moment is remembered:
+  // a word said at once counts as soon as a quiet moment shows it was louder than the room.
+  let quietSince = started, noiseFloor = Infinity, peak = 0, peakAt = started;
   heardSpeech = false;
   const tick = () => {
     if (state !== "listening") { source.disconnect(); return; }
@@ -289,12 +292,15 @@ function watchSilence() {
     for (const v of data) sum += (v - 128) * (v - 128);
     const rms = Math.sqrt(sum / data.length);
     const t = performance.now();
-    if (t - started < 300) {
-      // Calibrate on the background noise before the child starts.
-      noiseFloor = (noiseFloor * samples + rms) / ++samples;
-    } else if (rms > Math.max(6, noiseFloor * 2.5 + 2)) {
+    noiseFloor = rms < noiseFloor ? rms : noiseFloor + (rms - noiseFloor) * 0.002;
+    if (rms > peak) { peak = rms; peakAt = t; }
+    const threshold = Math.max(6, noiseFloor * 2.5 + 2);
+    if (rms > threshold) {
       heardSpeech = true;
       quietSince = t;
+    } else if (!heardSpeech && peak > threshold) {
+      heardSpeech = true;
+      quietSince = peakAt;
     }
     const pause = settings.pauseSeconds * 1000;
     // Before the first word, wait long: children often need time to start.
