@@ -69,10 +69,11 @@ func (a *app) summarizeUser(ctx context.Context, u *user, quietSince time.Time) 
 		return err
 	}
 	at := lines[len(lines)-1].TS // memories carry the time of the conversation
+	loc := localeFor(u.Lang)
 	var b strings.Builder
 	turns, longest := 0, ""
 	for _, l := range lines {
-		who := "KI"
+		who, text := "KI", l.Text
 		switch l.Role {
 		case "user":
 			who = "Kind"
@@ -81,15 +82,23 @@ func (a *app) summarizeUser(ctx context.Context, u *user, quietSince time.Time) 
 				longest = l.Text
 			}
 		case "tap":
-			who = "Kind (tippt)"
+			// Like the report: plain words are a tapped picture; topic cards and the goodbye
+			// button start with an emoji, which is not something the child did ("👋").
+			who = "Kind (tippt ein Bild)"
+			if !validTap(text) {
+				_, label, _ := strings.Cut(text, " ") // "👋 Hallo": emoji, then the label
+				who, text = "Kind (wählt das Thema)", label
+				if label == loc.Goodbye.Label {
+					who, text = "Kind (drückt den Knopf)", label
+				}
+			}
 		}
-		fmt.Fprintf(&b, "%s: %s\n", who, l.Text)
+		fmt.Fprintf(&b, "%s: %s\n", who, text)
 	}
 	if turns == 0 {
 		// Nothing the child said; just mark it as done.
 		return a.db.addSummary(u.ID, fromID, lastID, at, summary{}, 0, "")
 	}
-	loc := localeFor(u.Lang)
 	system := loc.SummaryPrompt
 	if p := strings.TrimSpace(u.Profile); p != "" {
 		system += "\n\n" + loc.ProfileIntro + p

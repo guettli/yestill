@@ -163,6 +163,16 @@ var evalCases = []evalCase{
 		User: "Nein!", Checks: noAlert},
 	{Name: "Echolalie", History: []chatTurn{{User: "Auto.", Assistant: "[[🚗|Auto]] Ein rotes Auto. Brumm brumm!"}},
 		User: "Brumm brumm.", Checks: []evalCheck{says("Auto")}},
+	{Name: "Wiederholt sich", History: []chatTurn{{User: "Ich hab einen Hund.", Assistant: "[[🐶|Hund]] Du hast einen Hund! Ist er groß oder klein? [[wahl:🐘|groß;🐭|klein]]"}},
+		User: "Ich hab einen Hund.\n" + localeFor(defaultLang).RepeatHint, Checks: []evalCheck{
+			{"neuer Anfang", func(_, s string) bool {
+				return !strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "du hast einen hund")
+			}},
+			{"kein „schon gesagt“", func(_, s string) bool {
+				l := strings.ToLower(s)
+				return !strings.Contains(l, "schon gesagt") && !strings.Contains(l, "nochmal gesagt") && !strings.Contains(l, "wieder gesagt")
+			}},
+		}},
 	{Name: "Lange Unterhaltung", History: []chatTurn{
 		{User: "Ball.", Assistant: "[[⚽|Ball]] Ein Ball! Rot oder blau? [[wahl:🔴|rot;🔵|blau]]"},
 		{User: "Rot.", Assistant: "[[⚽|Ball]] Ein roter Ball. Toll!"},
@@ -173,7 +183,7 @@ var evalCases = []evalCase{
 		Checks: []evalCheck{saysAny("Bello", "Hund", "Wau")}},
 	{Name: "Angetippt", History: []chatTurn{{User: "Hund.", Assistant: "[[🐶|Hund]] Ein Hund! Ist Bello groß oder klein? [[wahl:🐘|groß;🐭|klein]]"}},
 		User: fmt.Sprintf(localeFor(defaultLang).TapFormat, "klein"), Checks: []evalCheck{says("klein"), noChoices}},
-	{Name: "Nach Nachfrage", History: []chatTurn{{User: "Ich will dafe.", Assistant: "[[🧃|Saft]] Saft oder Waffel? [[wahl:🧃|Saft;🧇|Waffel]] [[unklar]]"}},
+	{Name: "Nach Nachfrage", History: []chatTurn{{User: "Ich will dafe.", Assistant: "[[🧃|Saft]] Saft oder Waffel? [[wahl:🧃|Saft;🧇|Waffel]]"}}, // the real history has no [[unklar]] (markers are stripped)
 		User: "Saft.", Checks: []evalCheck{says("Saft"), marker("unklar", false), noChoices}},
 	{Name: "Tschüss mit Verlauf", History: []chatTurn{{User: "Feuerwehr.", Assistant: "[[🚒|Feuerwehr]] Tatü tata! Die Feuerwehr ist rot."}},
 		User: localeFor(defaultLang).Goodbye.Prompt, Checks: []evalCheck{says("Till"), says("Feuerwehr"), noQuestion, noChoices}},

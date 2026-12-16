@@ -1305,3 +1305,48 @@ func TestFeedback(t *testing.T) {
 		t.Fatalf("redacted export: %s", md)
 	}
 }
+
+type capturingSummarizer struct{ transcript *string }
+
+func (c capturingSummarizer) Summarize(ctx context.Context, system, transcript string) (summary, error) {
+	*c.transcript = transcript
+	return summary{ParentNote: "ok"}, nil
+}
+
+func TestSummaryLabelsTaps(t *testing.T) {
+	a := testApp(t)
+	u, _ := newUser(t, a, "kid")
+	for _, l := range [][2]string{{"tap", "👋 Hallo"}, {"user", "Ich hab einen Hund."}, {"tap", "Hund"}, {"tap", "👋 Tschüss"}} {
+		if err := a.db.addTranscript(u.ID, l[0], l[1], 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got string
+	a.talk.summarizer = capturingSummarizer{&got}
+	if err := a.summarizeUser(context.Background(), u, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Kind (wählt das Thema): Hallo\n", "Kind: Ich hab einen Hund.\n", "Kind (tippt ein Bild): Hund\n", "Kind (drückt den Knopf): Tschüss\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "👋") {
+		t.Errorf("emoji of a button reached the summary:\n%s", got)
+	}
+}
+
+func TestSameWords(t *testing.T) {
+	if !sameWords("Ich hab einen Hund.", "ich hab einen Hund") || sameWords("Ich hab einen Hund", "Ich hab eine Katze") || sameWords("", "") {
+		t.Fatal("sameWords")
+	}
+	if isRepeat(chatTurn{User: "Ja.", Assistant: "Magst du Katzen?"}, "Ja!") {
+		t.Fatal("a one-word answer to a new question is not a repeat")
+	}
+	if !isRepeat(chatTurn{User: "Ich hab einen Hund.", Assistant: "Toll! Wie heißt er?"}, "Ich hab einen Hund") {
+		t.Fatal("a sentence said again is a repeat")
+	}
+	if isRepeat(chatTurn{User: "Ich will dafe.", Assistant: "Saft oder Waffel?", Unclear: true}, "Ich will dafe.") {
+		t.Fatal("saying it again after 'not understood' is not a repeat")
+	}
+}

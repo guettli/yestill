@@ -33,6 +33,7 @@ type chatTurn struct {
 	User      string
 	Assistant string
 	ID        string // client turn id, to recognise a resent turn
+	Unclear   bool   // the answer said it did not understand (not sent to the model)
 }
 
 type chatRequest struct {
