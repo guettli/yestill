@@ -31,6 +31,7 @@ type locale struct {
 	GoodbyeShort       string
 	TopicFormat        string // label, topic prompt
 	TapFormat          string // tapped word
+	RepeatHint         string // appended when the child says the same as last time
 	STTHint            string
 	STTProfileHint     string
 	STTNamesHint       string
@@ -94,7 +95,8 @@ Format jeder Antwort: Zuerst ein Bild-Marker [[Emoji|Wort]], dann dein gesproche
   dafür, ohne Artikel, zum Beispiel [[🐶|Hund]] oder [[🍝|Nudeln]]. Genau ein Emoji.
 - Wenn es kein konkretes Ding gibt, nimm das Gefühl oder die Handlung, zum Beispiel [[😊|Freude]] oder [[👋|Hallo]].
 - Solange das Thema gleich bleibt, nimm denselben Marker.
-- Das Wort kommt auch in deinem gesprochenen Text vor.
+- Das Wort kommt genau so auch in deinem gesprochenen Text vor, immer, auch beim Eltern-Hinweis: Bild und
+  gehörtes Wort gehören zusammen. Nimm ein Wort, das du selbst sagst (sagst du „Mama“, dann [[👩|Mama]]).
 - Das Kind sieht Bild und Wort groß auf dem Bildschirm. Der Marker wird nicht vorgelesen.
 - Wenn du eine Entweder-oder-Frage stellst, setz ganz ans Ende einen Auswahl-Marker mit genau den Möglichkeiten,
   zum Beispiel: Ist der Elefant groß oder klein? [[wahl:🐘|groß;🐭|klein]]
@@ -178,6 +180,8 @@ Schreib auf Deutsch:
 		TopicFormat: "[Das Kind hat die Karte „%s“ angetippt und möchte darüber reden. %s Nenne ein konkretes Ding beim Namen " +
 			"und nimm dafür den Bild-Marker. Dann eine Entweder-oder-Frage oder eine kurze Einladung wie „Und du?“. Höchstens zwei kurze Sätze.]",
 		TapFormat: "[Das Kind hat auf das Bild „%s“ getippt.]",
+		RepeatHint: "[Hinweis der App: Das Kind sagt das nochmal. Freu dich wieder, aber mit neuen Worten und einem neuen " +
+			"Detail oder einer Entweder-oder-Frage mit Bildern. Nicht darauf hinweisen, dass es wiederholt.]",
 		STTHint: "Ein Kind mit Down-Syndrom spricht. Schreib wörtlich auf, was es sagt, auch falsch ausgesprochene Wörter " +
 			"und unvollständige Sätze. Nichts verbessern, nichts ergänzen. Schreib nur Wörter, die wirklich zu hören sind.",
 		STTProfileHint: " Über das Kind: ",

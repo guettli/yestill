@@ -254,6 +254,11 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		History: a.talk.history(u.ID),
 		User:    modelText,
 	}
+	if h := req.History; in.audio != nil && len(h) > 0 && sameWords(h[len(h)-1].User, modelText) {
+		// Children often repeat on purpose (safe ground, or not sure they were heard): a fresh
+		// answer, never "you said that already".
+		req.User = modelText + "\n" + loc.RepeatHint
+	}
 	if in.goodbye {
 		if turnID != "" && a.talk.goodbyeDone(u.ID, turnID) {
 			// The goodbye was already said (its answer got lost): no second call, no second summary.
@@ -927,4 +932,21 @@ func (t *talker) setGoodbyeDone(userID int64, id string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.goodbyes[userID] = id
+}
+
+// sameWords compares two utterances by their words (case, punctuation and an app hint after a
+// line break do not matter).
+func sameWords(a, b string) bool {
+	norm := func(s string) string {
+		s, _, _ = strings.Cut(s, "\n")
+		var ws []string
+		for _, w := range strings.Fields(s) {
+			if f := foldWord(w); f != "" {
+				ws = append(ws, f)
+			}
+		}
+		return strings.Join(ws, " ")
+	}
+	x := norm(a)
+	return x != "" && x == norm(b)
 }
