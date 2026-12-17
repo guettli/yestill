@@ -172,6 +172,7 @@ Siehe `.env.example`. Wichtig:
 - `CHAT_MODEL` (Standard `gpt-6.2-sol`), `REASONING_EFFORT` (Standard `low`, leer = Modellstandard)
 - `TTS_VOICE` (OpenAI-Stimme, z. B. `coral`)
 - `MAX_TURNS_PER_DAY` Kostenbremse pro Kind
+- `MAX_STT_PER_DAY` Spracherkennungen pro Kind und Tag (Gespräch und Spiele, Standard 600): schützt vor einem hängenden Mikrofon
 - `TZ` (Standard `Europe/Berlin`), `SUMMARY_IDLE_SECONDS` (Standard 600)
 
 ## Datenschutz

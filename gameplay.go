@@ -427,7 +427,7 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	a.games.mu.Unlock()
 
 	logged := req.Choice
-	if spoken {
+	if heard != "" { // a tap on a device without a microphone is no 🎤 for the parents
 		logged = "🎤 " + logged + " („" + firstRunes(heard, 60) + "“)" // what was heard, for the parents
 	}
 	if helped {
@@ -557,6 +557,10 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 	file.Close()
 	if err != nil {
 		httpError(w, "audio unreadable", http.StatusBadRequest)
+		return
+	}
+	if !a.sttAllowed(u.ID) {
+		httpError(w, localeFor(u.Lang).ErrDailyLimit, http.StatusTooManyRequests)
 		return
 	}
 	sess := a.games.session(u.ID)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"strconv"
 	"sync"
@@ -133,3 +134,23 @@ func (a *app) adminUsage(w http.ResponseWriter, r *http.Request, _ *user) {
 // modelPrices are list prices in USD per million tokens, for the rough estimate in admin.
 // Unknown models get no estimate (only token counts); check OpenAI's price list before adding.
 var modelPrices = map[string]map[string]float64{}
+
+// sttToday is how many speech recognitions the child used today (talk and games, also the
+// ones that heard nothing or failed: each is billed).
+func (s *store) sttToday(userID int64) (int64, error) {
+	var n int64
+	err := s.db.QueryRow(`SELECT COALESCE(SUM(stt_calls), 0) FROM usage_daily WHERE user_id = ? AND day = ?`, userID, dayKey(time.Now())).Scan(&n)
+	return n, err
+}
+
+// sttAllowed reports whether the child may still use speech recognition today. It guards the
+// key against a stuck microphone or noise: such turns end without a transcript row, so the
+// turn limit does not see them.
+func (a *app) sttAllowed(userID int64) bool {
+	n, err := a.db.sttToday(userID)
+	if err != nil {
+		log.Printf("stt today: %v", err)
+		return true
+	}
+	return n < int64(a.cfg.MaxSTTPerDay)
+}

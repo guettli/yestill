@@ -154,7 +154,7 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	// Saying goodbye always works, also at the daily limit.
-	if n >= a.cfg.MaxTurnsPerDay && !in.goodbye {
+	if (n >= a.cfg.MaxTurnsPerDay || in.audio != nil && !a.sttAllowed(u.ID)) && !in.goodbye {
 		httpError(w, loc.ErrDailyLimit, http.StatusTooManyRequests)
 		return
 	}

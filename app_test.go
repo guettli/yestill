@@ -1449,3 +1449,36 @@ func TestPhotoKeptOneDayThenPurged(t *testing.T) {
 		t.Fatalf("photos left: %d, want only yesterday's", n)
 	}
 }
+
+func TestSTTDailyCap(t *testing.T) {
+	a := testApp(t)
+	a.cfg.MaxTurnsPerDay = 100
+	a.cfg.MaxSTTPerDay = 2
+	h := a.routes()
+	u, c := newUser(t, a, "kid")
+	// Recognitions that heard nothing write no transcript row, but they count.
+	if err := a.db.addUsage(u.ID, dayKey(time.Now()), 1, &usage{STTCalls: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(t, h, turnRequest(t, []byte("x")), c); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("speech over the cap: got %d", rec.Code)
+	}
+	// A topic card needs no speech recognition, and goodbye works, and so does goodbye.
+	if rec := do(t, h, formRequest(t, map[string]string{"topic": "hallo"}), c); rec.Code != http.StatusOK {
+		t.Fatalf("topic turn: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, formRequest(t, map[string]string{"goodbye": "1"}), c); rec.Code != http.StatusOK {
+		t.Fatalf("goodbye: %d", rec.Code)
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("key", "k")
+	fw, _ := mw.CreateFormFile("audio", "a.webm")
+	_, _ = fw.Write([]byte("x"))
+	_ = mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/game/spoken", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if rec := do(t, h, req, c); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("game speech over the cap: got %d", rec.Code)
+	}
+}

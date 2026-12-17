@@ -371,6 +371,12 @@ async function sayAnswer() {
   try {
     const resp = await fetch("/api/game/spoken", { method: "POST", body: fd });
     if (resp.status === 409) { next(false); return; }
+    if (resp.status === 429) { // enough speech for today: tapping still works
+      micDenied = true; btn.hidden = true;
+      box.classList.remove("locked");
+      if (current && current.speakOnly) showHelp();
+      return;
+    }
     if (resp.ok) res = await resp.json();
   } catch {}
   btn.textContent = "🎤 Sag es!";
