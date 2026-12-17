@@ -154,8 +154,12 @@ func (a *app) turn(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	// Saying goodbye always works, also at the daily limit.
-	if (n >= a.cfg.MaxTurnsPerDay || in.audio != nil && !a.sttAllowed(u.ID)) && !in.goodbye {
+	if n >= a.cfg.MaxTurnsPerDay && !in.goodbye {
 		httpError(w, loc.ErrDailyLimit, http.StatusTooManyRequests)
+		return
+	}
+	if in.audio != nil && !a.sttAllowed(u.ID) { // a goodbye never carries audio
+		httpError(w, loc.ErrSpeechLimit, http.StatusTooManyRequests)
 		return
 	}
 	// One turn per child at a time: a new turn (e.g. a resend while the first try is still running

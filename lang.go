@@ -48,6 +48,7 @@ type locale struct {
 	ErrSTT             string
 	ErrLLM             string
 	ErrDailyLimit      string
+	ErrSpeechLimit     string // speech recognition used up for today; pictures and topics still work
 }
 
 const defaultLang = "de-DE"
@@ -215,6 +216,7 @@ Sprich sehr deutlich, mit klarer Betonung der wichtigen Wörter. Zeig Gefühle i
 		ErrSTT:          "Spracherkennung fehlgeschlagen.",
 		ErrLLM:          "Die KI hat gerade ein Problem.",
 		ErrDailyLimit:   "Für heute ist genug geübt. Morgen geht es weiter!",
+		ErrSpeechLimit:  "Ich habe heute ganz viel zugehört. Tipp auf ein Bild!",
 	},
 }
 

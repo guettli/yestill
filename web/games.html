@@ -246,7 +246,7 @@ async function next(fresh) {
   // Repeating: no help button; "👍 Gesagt" is a small button for a parent who heard it.
   if (current.parentConfirm) { $("help").hidden = true; $("choices").hidden = false; }
   $("choices").classList.toggle("parent", !!current.parentConfirm);
-  $("say").hidden = !(window.MediaRecorder && navigator.mediaDevices);
+  $("say").hidden = !hasMic();
   const box = $("choices");
   box.innerHTML = "";
   box.classList.add("locked"); // first listen, then choose
@@ -279,7 +279,7 @@ async function choose(id, btn) {
   box.classList.add("locked");
   let res;
   try {
-    res = await api("/api/game/answer", { key: current.key, choice: id, noMic: !hasMic() });
+    res = await api("/api/game/answer", { key: current.key, choice: id, noMic: !(window.MediaRecorder && navigator.mediaDevices) }); // a device without any mic; not a refused one
   } catch (e) {
     // e.g. the server was restarted and forgot the task: just go on with a new one.
     next(false);
@@ -372,7 +372,7 @@ async function sayAnswer() {
     const resp = await fetch("/api/game/spoken", { method: "POST", body: fd });
     if (resp.status === 409) { next(false); return; }
     if (resp.status === 429) { // enough speech for today: tapping still works
-      micDenied = true; btn.hidden = true;
+      micDenied = true; btn.hidden = true; btn.textContent = "🎤 Sag es!";
       box.classList.remove("locked");
       if (current && current.speakOnly) showHelp();
       return;

@@ -1463,7 +1463,7 @@ func TestSTTDailyCap(t *testing.T) {
 	if rec := do(t, h, turnRequest(t, []byte("x")), c); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("speech over the cap: got %d", rec.Code)
 	}
-	// A topic card needs no speech recognition, and goodbye works, and so does goodbye.
+	// A topic card needs no speech recognition; goodbye works too, and so does goodbye.
 	if rec := do(t, h, formRequest(t, map[string]string{"topic": "hallo"}), c); rec.Code != http.StatusOK {
 		t.Fatalf("topic turn: %d %s", rec.Code, rec.Body)
 	}

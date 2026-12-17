@@ -560,7 +560,7 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	if !a.sttAllowed(u.ID) {
-		httpError(w, localeFor(u.Lang).ErrDailyLimit, http.StatusTooManyRequests)
+		httpError(w, localeFor(u.Lang).ErrSpeechLimit, http.StatusTooManyRequests)
 		return
 	}
 	sess := a.games.session(u.ID)
