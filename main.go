@@ -33,6 +33,7 @@ type config struct {
 	TTSModel             string
 	TTSVoice             string
 	MaxTurnsPerDay       int
+	MaxSTTPerDay         int
 	ConversationMaxTurns int
 	FakeAI               bool
 	AdminSetupToken      string
@@ -68,6 +69,7 @@ func loadConfig() config {
 		TTSModel:             env("TTS_MODEL", "gpt-4o-mini-tts"),
 		TTSVoice:             env("TTS_VOICE", "coral"),
 		MaxTurnsPerDay:       envInt("MAX_TURNS_PER_DAY", 300),
+		MaxSTTPerDay:         envInt("MAX_STT_PER_DAY", 600),
 		ConversationMaxTurns: envInt("CONVERSATION_MAX_TURNS", 15),
 		FakeAI:               os.Getenv("FAKE_AI") == "1",
 		AdminSetupToken:      os.Getenv("ADMIN_SETUP_TOKEN"),
