@@ -134,7 +134,8 @@ type gameSession struct {
 	missesRow  int
 	count      int
 	skillIdx   int
-	recent     []string // keys of the last tasks, to avoid repeats
+	recent     []string        // keys of the last tasks, to avoid repeats
+	explained  map[string]bool // instructions already spoken in this round
 }
 
 // chooseNext picks the next card: after a miss something the child knows well; otherwise due
@@ -299,6 +300,7 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	a.games.mu.Lock()
 	if r.URL.Query().Get("new") == "1" {
 		sess.count, sess.lastMiss, sess.missesRow, sess.recent, sess.speakCount = 0, false, 0, nil, 0
+		sess.explained = nil
 	}
 	only := r.URL.Query().Get("skill")
 	// No microphone: no naming tasks. Mixed rounds: at most two of them.
@@ -339,10 +341,19 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 		sess.recent = sess.recent[1:]
 	}
 	count := sess.count
+	how := howto(t, r.URL.Query().Get("mic") != "0")
+	explain := !sess.explained[how]
+	if sess.explained == nil {
+		sess.explained = map[string]bool{}
+	}
+	sess.explained[how] = true
 	a.games.mu.Unlock()
 	loc := localeFor(u.Lang)
 	prompt := a.gameSay(r, u, loc.voice(u.Tempo), t.Prompt)
-	out := map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": gameSessionLength}
+	out := map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": gameSessionLength, "howto": how}
+	if explain { // the first time in this round: spoken before the question
+		out["howtoAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), how).Audio
+	}
 	if t.help != "" {
 		out["helpAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), t.help).Audio
 	}

@@ -201,6 +201,9 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await kid.evaluate(() => { window.__clip = { seconds: 4, parts: [["speech", 0, 1, 0.35]] }; }); // until the next page load
   await kid.locator(".topic", { hasText: "Uhr" }).click();
   await expect(kid.locator("svg.clock")).toBeVisible();
+  // Every game says what to do, the first time it comes up: written, spoken, ❓ repeats it.
+  await expect(kid.locator("#howto")).toHaveText("Schau auf die Uhr. Dann tipp auf die richtige Antwort.");
+  await expect(kid.locator("#explain")).toBeVisible();
   // Saying something that is not one of the answers: a gentle hint, the pictures stay.
   await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });
   await kid.click("#say");
