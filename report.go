@@ -33,6 +33,52 @@ type dayReport struct {
 	AISummaries   []string `json:"aiSummaries"` // written by the AI for the parents
 	ParentNote    string   `json:"parentNote"`  // "Heute erlebt", written by the parents
 	WordsFromChat []string `json:"wordsFromChat"`
+	GameAnswers   int      `json:"gameAnswers"` // game tasks answered (tapped or spoken)
+	GameRight     int      `json:"gameRight"`   // of those: right without help
+	// Of those: said and recognised as right (a spoken answer is only logged once it is right;
+	// tries that were not understood are not counted). Taps without a microphone and a parent's
+	// "👍 Gesagt" are not in here.
+	GameSpoken int      `json:"gameSpoken"`
+	GameHeard  []string `json:"gameHeard"` // up to 8 examples: answer and what was heard
+}
+
+type gameLogLine struct {
+	ts      time.Time
+	choice  string
+	correct bool
+}
+
+func (s *store) gameLogSince(userID int64, since time.Time) ([]gameLogLine, error) {
+	rows, err := s.db.Query(`SELECT ts, choice, correct FROM game_log WHERE user_id = ? AND ts >= ? ORDER BY id`,
+		userID, since.UTC().Format(time.RFC3339))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []gameLogLine
+	for rows.Next() {
+		var l gameLogLine
+		var ts string
+		if err := rows.Scan(&ts, &l.choice, &l.correct); err != nil {
+			return nil, err
+		}
+		l.ts, _ = time.Parse(time.RFC3339, ts)
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// spokenGameAnswer reads a game log choice as written by answerTask: "💡 " marks help,
+// "🎤 answer („heard“)" a spoken answer. For repeating, the answer is "ok".
+func spokenGameAnswer(choice string) (answer, heard string, helped, spoken bool) {
+	choice, helped = strings.CutPrefix(choice, "💡 ")
+	choice, spoken = strings.CutPrefix(choice, "🎤 ")
+	if !spoken {
+		return choice, "", helped, false
+	}
+	answer, rest, _ := strings.Cut(choice, " („")
+	heard = strings.TrimSuffix(rest, "“)")
+	return answer, heard, helped, heard != ""
 }
 
 type reportLine struct {
@@ -85,13 +131,13 @@ func (s *store) summariesSince(userID int64, since time.Time) ([]summaryRow, err
 
 // buildReport returns one entry per calendar day from first to last (newest first), also for
 // days without practice.
-func buildReport(lines []reportLine, sums []summaryRow, notes map[string]string, targetWords string, first, last time.Time) []dayReport {
+func buildReport(lines []reportLine, games []gameLogLine, sums []summaryRow, notes map[string]string, targetWords string, first, last time.Time) []dayReport {
 	targets := targetList(targetWords)
 	byDay := map[string]*dayReport{}
 	for d := noonDaysAgo(last, 0); !d.Before(noonDaysAgo(first, 0)); d = d.AddDate(0, 0, -1) {
 		k := dayKey(d)
 		byDay[k] = &dayReport{Day: k, ParentNote: notes[k], Longest: []string{}, Spontaneous: []string{},
-			Repeated: []string{}, Unclears: []string{}, AISummaries: []string{}, WordsFromChat: []string{}}
+			Repeated: []string{}, Unclears: []string{}, AISummaries: []string{}, WordsFromChat: []string{}, GameHeard: []string{}}
 	}
 	words := map[string][]int{}
 	lat := map[string][]float64{}
@@ -141,6 +187,28 @@ func buildReport(lines []reportLine, sums []summaryRow, notes map[string]string,
 					d.Spontaneous = append(d.Spontaneous, t)
 				}
 			}
+		}
+	}
+	for _, g := range games {
+		d := byDay[dayKey(g.ts)]
+		if d == nil {
+			continue
+		}
+		d.GameAnswers++
+		answer, heard, helped, spoken := spokenGameAnswer(g.choice)
+		if g.correct && !helped {
+			d.GameRight++
+		}
+		if !spoken {
+			continue
+		}
+		d.GameSpoken++
+		ex := "„" + heard + "“"
+		if answer != "ok" && !strings.EqualFold(strings.Trim(heard, " .,!?"), answer) {
+			ex = answer + ": " + ex // the answer, then what the recognition heard
+		}
+		if len(d.GameHeard) < 8 && !contains(d.GameHeard, ex) {
+			d.GameHeard = append(d.GameHeard, ex)
 		}
 	}
 	for _, s := range sums {
@@ -298,6 +366,11 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 		httpError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	games, err := a.db.gameLogSince(id, since)
+	if err != nil {
+		httpError(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	sums, err := a.db.summariesSince(id, since)
 	if err != nil {
 		httpError(w, "internal error", http.StatusInternalServerError)
@@ -310,7 +383,7 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 			notes[k] = n
 		}
 	}
-	rep := buildReport(lines, sums, notes, kid.TargetWords, first, now)
+	rep := buildReport(lines, games, sums, notes, kid.TargetWords, first, now)
 	if r.URL.Query().Get("format") != "csv" {
 		writeJSON(w, map[string]any{"name": kid.Name, "targetWords": targetList(kid.TargetWords), "days": rep})
 		return
@@ -323,13 +396,16 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 	cw.Comma = ';'
 	_ = cw.Write([]string{"Tag", "Gesagt", "Verstanden", "Getippt", "Typische Länge (Wörter)", "Anzahl dafür",
 		"Zielwörter spontan", "Zielwörter nachgesprochen", "Längste Äußerungen (wie erkannt)", "Nicht verstanden",
-		"Notiz der Eltern", "Zusammenfassung der KI"})
+		"Notiz der Eltern", "Zusammenfassung der KI", "Spiele: Antworten", "Spiele: richtig ohne Hilfe", "Spiele: richtig gesagt",
+		"Spiele: Beispiele (wie erkannt)"})
 	for _, d := range rep {
 		_ = cw.Write([]string{d.Day, strconv.Itoa(d.Said), strconv.Itoa(d.Understood), strconv.Itoa(d.Tapped),
 			strings.Replace(strconv.FormatFloat(d.MedianWords, 'f', 1, 64), ".", ",", 1), strconv.Itoa(d.MedianN),
 			csvSafe(strings.Join(d.Spontaneous, ", ")), csvSafe(strings.Join(d.Repeated, ", ")),
 			csvSafe(strings.Join(d.Longest, " | ")), csvSafe(strings.Join(d.Unclears, " | ")),
-			csvSafe(d.ParentNote), csvSafe(strings.Join(d.AISummaries, " | "))})
+			csvSafe(d.ParentNote), csvSafe(strings.Join(d.AISummaries, " | ")),
+			strconv.Itoa(d.GameAnswers), strconv.Itoa(d.GameRight), strconv.Itoa(d.GameSpoken),
+			csvSafe(strings.Join(d.GameHeard, " | "))})
 	}
 	cw.Flush()
 }
