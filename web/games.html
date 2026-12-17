@@ -28,7 +28,8 @@
   .gchoices.parent .gchoice { min-width: 0; min-height: 0; padding: 4px 12px; border-width: 2px; opacity: .6; }
   .gchoices.parent .gchoice .e { font-size: 1.2rem; }
   .gchoices.parent .gchoice .l { font-size: 1rem; font-weight: 400; }
-  .gchoices.locked .gchoice { pointer-events: none; }
+  .gchoices.locked .gchoice, #visual.locked .count-item { pointer-events: none; }
+  #choices.hint, #visual.hint { animation: none; } /* only their buttons glow */
   .say { font-size: 1.4rem; padding: 12px 26px; border-radius: 20px; }
   .say.big-say { font-size: 2rem; padding: 18px 36px; background: var(--accent); color: #fff; border: none; }
   .help { font-size: 1.1rem; padding: 8px 18px; border-radius: 16px; opacity: .8; }
@@ -44,6 +45,11 @@
   .skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: 100%; max-width: 520px; }
   .stars { font-size: 3rem; letter-spacing: .1em; text-align: center; }
   .celebrate { animation: pop .6s ease-out; }
+  .howto { font-size: 1.15rem; text-align: center; max-width: 560px; padding: 8px 14px; border-radius: 14px; background: var(--card); border: 2px dashed var(--border); }
+  /* While the instruction is spoken, what to press glows (it does not move under the finger). */
+  .hint, .hint .gchoice, .hint .count-item { animation: glow 1s ease-in-out infinite; }
+  @keyframes glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(47,158,68,0); } 50% { box-shadow: 0 0 0 10px rgba(47,158,68,.45); } }
+  @media (prefers-reduced-motion: reduce) { .hint { animation: none; outline: 4px solid var(--accent); outline-offset: 4px; } }
   @keyframes pop { 0% { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
 </style>
 </head>
@@ -52,15 +58,20 @@
   <div class="topbar">
     <a href="/talk.html"><button aria-label="Zurück zum Sprechen">🎤 Sprechen</button></a>
     <div class="dots" id="dots"></div>
-    <button id="again" aria-label="Nochmal hören">🔁</button>
+    <span class="row" style="gap:8px">
+      <button id="explain" aria-label="Wie geht das?" hidden>❓</button>
+      <button id="again" aria-label="Nochmal hören">🔁</button>
+    </span>
   </div>
 
   <section id="pick" class="games">
     <div class="prompt">Was möchtest du spielen?</div>
     <div class="skills" id="skills"></div>
+    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). Am Anfang am besten zusammen spielen.</p>
   </section>
 
   <section id="play" class="games" hidden>
+    <div id="howto" class="howto" hidden></div>
     <div id="visual"></div>
     <div class="prompt" id="prompt"></div>
     <div class="gchoices" id="choices"></div>
@@ -225,6 +236,7 @@ async function next(fresh) {
   try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}${hasMic() ? "" : "mic=0&"}skill=${encodeURIComponent(skill)}`); } catch (e) { $("err").textContent = e.message; return; }
   if (data.done) { finish(); return; }
   current = data.task;
+  current.howto = data.howto || "";
   promptAudio = data.audio;
   questionAudio = data.questionAudio || null;
   helpAudio = data.helpAudio || null;
@@ -268,10 +280,44 @@ async function next(fresh) {
   }
   const key = current.key;
   promptPlaying = true;
-  await play(promptAudio);
+  $("howto").textContent = data.howto || "";
+  $("howto").hidden = !data.howto;
+  $("explain").hidden = !data.howto;
+  $("visual").classList.add("locked"); // counting starts after the question
+  let glowLater = false;
+  if (data.howtoAudio) {
+    howtoAudio[data.howto] = data.howtoAudio;
+    glowLater = await explain(); // the first time in this round: what to do, before the question
+    if (!current || current.key !== key) return;
+    await sleep(300);
+    if (!current || current.key !== key) return;
+  }
+  if (!promptCut && !listening) await play(promptAudio); // "Sag es!" may have cut it short already
   if (!current || current.key !== key) return; // a newer task took over
   promptPlaying = false;
-  if (!listening) box.classList.remove("locked"); // "Sag es!" may have cut the question short
+  $("visual").classList.remove("locked");
+  if (!listening) box.classList.remove("locked");
+  if (glowLater && !listening) { // now the pictures can be tapped: show them
+    box.classList.add("hint");
+    setTimeout(() => box.classList.remove("hint"), 2500);
+  }
+}
+
+// explain speaks the instruction while the thing to press (or look at) moves.
+// It returns true when the pictures should glow later (they are locked while it is spoken).
+const howtoAudio = {}; // instruction text -> audio, kept for ❓
+let explaining = false, resultShowing = false;
+async function explain() {
+  const how = current && current.howto, key = current && current.key;
+  if (!how) return false;
+  if (!howtoAudio[how]) howtoAudio[how] = (await api("/api/say", { text: how.replace("🎤", "das Mikrofon").replace("👍", "den Daumen") }).catch(() => ({}))).audio;
+  if (!current || current.key !== key) return false; // a new task meanwhile
+  const target = (current.speakOnly || current.parentConfirm) && hasMic() ? $("say") : current.count ? $("visual") : $("choices");
+  const later = target === $("choices") && target.classList.contains("locked");
+  if (!later) target.classList.add("hint");
+  explaining = true;
+  try { await play(howtoAudio[how]); } finally { explaining = false; target.classList.remove("hint"); }
+  return later;
 }
 
 async function choose(id, btn) {
@@ -294,6 +340,7 @@ let listening = false, micDenied = false, abortListening = false;
 async function sayAnswer() {
   const box = $("choices");
   if (listening) return;
+  if (explaining) { stopAudio(); return; } // skips the instruction; the question still comes
   if (promptPlaying) {
     // The child wants to answer while the question is still read: stop it and listen.
     // 🔁 then plays the whole question again (for stories also the story).
@@ -397,6 +444,10 @@ async function sayAnswer() {
 }
 
 async function showResult(res) {
+  resultShowing = true;
+  try { await showResultInner(res); } finally { resultShowing = false; }
+}
+async function showResultInner(res) {
   const box = $("choices");
   $("heard").textContent = "";
   for (const b of box.children) {
@@ -439,6 +490,7 @@ function finish() {
   $("play").hidden = true; $("pick").hidden = true; $("end").hidden = false;
   $("stars").textContent = "⭐".repeat(Math.max(1, rightCount)); // only what went well
   dots(0, 0);
+  $("explain").hidden = true;
 }
 
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
@@ -461,6 +513,7 @@ window.feedbackContext = () => ({
   heard: $("heard").textContent,
 });
 $("again").onclick = () => { audioCtx(); if (listening) return; if (current && !$("play").hidden) play(promptCut ? promptAudio : questionAudio || promptAudio); };
+$("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || explaining || resultShowing) return; explain(); };
 $("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
 
 (async () => {

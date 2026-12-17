@@ -582,3 +582,50 @@ func TestRepeatOK(t *testing.T) {
 		t.Fatal("two words: both; three or more: all but one")
 	}
 }
+
+func TestEveryGameExplainsItself(t *testing.T) {
+	for _, s := range gameSkills {
+		if gameIntro[s.ID] == "" {
+			t.Errorf("skill %s has no intro", s.ID)
+		}
+	}
+	pics := []gameChoice{{ID: "a", Emoji: "🍎"}, {ID: "b", Emoji: "🍌"}}
+	words := []gameChoice{{ID: "a", Label: "drei Uhr"}, {ID: "b", Label: "vier Uhr"}}
+	for _, c := range []struct {
+		t    gameTask
+		mic  bool
+		want string
+	}{
+		{gameTask{Skill: "hoeren", Choices: pics}, true, "Hör gut zu. Dann tipp auf das richtige Bild."},
+		{gameTask{Skill: "uhr", Choices: words}, true, "Schau auf die Uhr. Dann tipp auf die richtige Antwort."},
+		{gameTask{Skill: "benennen", SpeakOnly: true, Choices: words}, true, "Schau das Bild an. Tipp auf 🎤. Dann sag es laut."},
+		{gameTask{Skill: "nachsprechen", SpeakOnly: true, ParentConfirm: true}, false, "Hör gut zu. Sag den Satz nach. Mama oder Papa tippen dann auf 👍."},
+		{gameTask{Skill: "zaehlen", Count: &gameCount{N: 3}, Choices: pics}, true, "Tipp auf jedes Ding und zähl mit. Dann tipp auf die richtige Zahl."},
+	} {
+		if got := howto(c.t, c.mic); got != c.want {
+			t.Errorf("%s: %q", c.t.Skill, got)
+		}
+	}
+}
+
+func TestInstructionSpokenOncePerRound(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	h := a.routes()
+	get := func(q string) map[string]any {
+		rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?skill=hoeren"+q, nil), c)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	first := get("&new=1")
+	if first["howto"] == "" || first["howtoAudio"] == nil {
+		t.Fatalf("first task: %v %v", first["howto"], first["howtoAudio"] != nil)
+	}
+	if second := get(""); second["howto"] != first["howto"] || second["howtoAudio"] != nil {
+		t.Fatalf("second task: %v %v", second["howto"], second["howtoAudio"] != nil)
+	}
+	if again := get("&new=1"); again["howtoAudio"] == nil {
+		t.Fatal("a new round explains again")
+	}
+}
