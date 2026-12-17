@@ -33,10 +33,13 @@ type dayReport struct {
 	AISummaries   []string `json:"aiSummaries"` // written by the AI for the parents
 	ParentNote    string   `json:"parentNote"`  // "Heute erlebt", written by the parents
 	WordsFromChat []string `json:"wordsFromChat"`
-	GameAnswers   int      `json:"gameAnswers"`     // game tasks answered (tapped or spoken)
-	GameSpoken    int      `json:"gameSpoken"`      // of those: said and recognised
-	GameSpokenOK  int      `json:"gameSpokenRight"` // said right without help
-	GameHeard     []string `json:"gameHeard"`       // up to 8 examples: answer and what was heard
+	GameAnswers   int      `json:"gameAnswers"` // game tasks answered (tapped or spoken)
+	GameRight     int      `json:"gameRight"`   // of those: right without help
+	// Of those: said and recognised as right (a spoken answer is only logged once it is right;
+	// tries that were not understood are not counted). Taps without a microphone and a parent's
+	// "👍 Gesagt" are not in here.
+	GameSpoken int      `json:"gameSpoken"`
+	GameHeard  []string `json:"gameHeard"` // up to 8 examples: answer and what was heard
 }
 
 type gameLogLine struct {
@@ -193,15 +196,15 @@ func buildReport(lines []reportLine, games []gameLogLine, sums []summaryRow, not
 		}
 		d.GameAnswers++
 		answer, heard, helped, spoken := spokenGameAnswer(g.choice)
+		if g.correct && !helped {
+			d.GameRight++
+		}
 		if !spoken {
 			continue
 		}
 		d.GameSpoken++
-		if g.correct && !helped {
-			d.GameSpokenOK++
-		}
 		ex := "„" + heard + "“"
-		if answer != "ok" && !strings.EqualFold(strings.Trim(heard, " .!?"), answer) {
+		if answer != "ok" && !strings.EqualFold(strings.Trim(heard, " .,!?"), answer) {
 			ex = answer + ": " + ex // the answer, then what the recognition heard
 		}
 		if len(d.GameHeard) < 8 && !contains(d.GameHeard, ex) {
@@ -393,7 +396,7 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 	cw.Comma = ';'
 	_ = cw.Write([]string{"Tag", "Gesagt", "Verstanden", "Getippt", "Typische Länge (Wörter)", "Anzahl dafür",
 		"Zielwörter spontan", "Zielwörter nachgesprochen", "Längste Äußerungen (wie erkannt)", "Nicht verstanden",
-		"Notiz der Eltern", "Zusammenfassung der KI", "Spiele: Antworten", "Spiele: gesagt", "Spiele: richtig gesagt",
+		"Notiz der Eltern", "Zusammenfassung der KI", "Spiele: Antworten", "Spiele: richtig ohne Hilfe", "Spiele: richtig gesagt",
 		"Spiele: Beispiele (wie erkannt)"})
 	for _, d := range rep {
 		_ = cw.Write([]string{d.Day, strconv.Itoa(d.Said), strconv.Itoa(d.Understood), strconv.Itoa(d.Tapped),
@@ -401,7 +404,7 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 			csvSafe(strings.Join(d.Spontaneous, ", ")), csvSafe(strings.Join(d.Repeated, ", ")),
 			csvSafe(strings.Join(d.Longest, " | ")), csvSafe(strings.Join(d.Unclears, " | ")),
 			csvSafe(d.ParentNote), csvSafe(strings.Join(d.AISummaries, " | ")),
-			strconv.Itoa(d.GameAnswers), strconv.Itoa(d.GameSpoken), strconv.Itoa(d.GameSpokenOK),
+			strconv.Itoa(d.GameAnswers), strconv.Itoa(d.GameRight), strconv.Itoa(d.GameSpoken),
 			csvSafe(strings.Join(d.GameHeard, " | "))})
 	}
 	cw.Flush()

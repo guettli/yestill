@@ -1104,14 +1104,15 @@ func TestReport(t *testing.T) {
 	_ = a.db.setDayNote(kid.ID, dayKey(time.Now()), "Zoo mit Oma")
 	for _, g := range []string{
 		"Apfel",                       // tapped
+		"Birne",                       // tapped, wrong
 		"🎤 Apfel („Apfl“)",            // said
 		"🎤 Hund („Hund.“)",            // said exactly: the quote alone
-		"💡 🎤 Ball („Ball“)",           // said, but with help
+		"💡 ok",                        // a parent's "👍 Gesagt": helped
 		"🎤 ok („Ich hab einen Hund“)", // repeating a sentence
 		"🎤 Katze („“)",                // a tap on a device without a microphone (old log)
 	} {
-		if _, err := a.db.db.Exec(`INSERT INTO game_log(user_id, ts, key, choice, correct) VALUES (?, ?, 'k', ?, 1)`,
-			kid.ID, time.Now().UTC().Format(time.RFC3339), g); err != nil {
+		if _, err := a.db.db.Exec(`INSERT INTO game_log(user_id, ts, key, choice, correct) VALUES (?, ?, 'k', ?, ?)`,
+			kid.ID, time.Now().UTC().Format(time.RFC3339), g, g != "Birne"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1129,9 +1130,9 @@ func TestReport(t *testing.T) {
 		d.LatencyP90 != 3 || d.Unclears[0] != "dafe" || d.ParentNote != "Zoo mit Oma" || contains(d.Longest, "Untertitel im Auftrag des ZDF für funk und die ARD und noch mehr") {
 		t.Fatalf("day: %+v", d)
 	}
-	if d.GameAnswers != 6 || d.GameSpoken != 4 || d.GameSpokenOK != 3 ||
-		strings.Join(d.GameHeard, " | ") != "Apfel: „Apfl“ | „Hund.“ | „Ball“ | „Ich hab einen Hund“" {
-		t.Fatalf("games: %d %d %d %q", d.GameAnswers, d.GameSpoken, d.GameSpokenOK, d.GameHeard)
+	if d.GameAnswers != 7 || d.GameRight != 5 || d.GameSpoken != 3 ||
+		strings.Join(d.GameHeard, " | ") != "Apfel: „Apfl“ | „Hund.“ | „Ich hab einen Hund“" {
+		t.Fatalf("games: %d %d %d %q", d.GameAnswers, d.GameRight, d.GameSpoken, d.GameHeard)
 	}
 	if rep.Days[1].Said != 0 || rep.Days[1].Longest == nil {
 		t.Fatalf("empty day: %+v", rep.Days[1])
