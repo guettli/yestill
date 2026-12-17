@@ -60,6 +60,7 @@
 </main>
 <script src="/common.js"></script>
 <script src="/feedback.js"></script>
+<script src="/vad.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const mic = $("mic"), statusEl = $("status"), logEl = $("log");
@@ -295,64 +296,22 @@ function watchSilence() {
   const source = ctx.createMediaStreamSource(stream);
   source.connect(analyser);
   const data = new Uint8Array(analyser.fftSize);
-  const started = performance.now();
-  // Speech detection that copes with a child who talks the moment the button is pressed, with a
-  // click or the app's chime at the start, and with a TV in the room:
-  // - the first 350 ms are not judged (mic pop, tap, the end of the chime);
-  // - background = the quietest *smoothed* level so far, rising slowly (time based), so short gaps
-  //   between a TV's words do not pull it down;
-  // - speech = about 100 ms above the background, never a single loud frame; speech in the first
-  //   moments counts as soon as a quieter moment shows it was louder than the room;
-  // - 20 s of "speech" without any pause is noise, not a child: discarded.
-  const GRACE = 350, HOLD = 100, NOISE_MS = 20000;
-  let quietSince = started, last = started, level = 0, noiseFloor = Infinity;
-  let loudSince = 0, peak = 0, peakAt = started, speechStart = 0;
-  const recent = []; // raw levels of the last HOLD ms: their minimum is a level that held
+  const det = speechDetector(performance.now()); // see vad.js
   heardSpeech = false;
-  anyLoud = false; // any loud moment at all: enough when the child stops the recording himself
+  anyLoud = false;
   const tick = () => {
     if (state !== "listening") { source.disconnect(); return; }
-    analyser.getByteTimeDomainData(data);
-    let sum = 0;
-    for (const v of data) sum += (v - 128) * (v - 128);
-    const rms = Math.sqrt(sum / data.length);
     const t = performance.now();
-    const dt = Math.min(200, t - last);
-    last = t;
-    level += (rms - level) * (1 - Math.exp(-dt / 150));
-    if (t - started > 100 && rms > 6) anyLoud = true;
-    if (t - started >= GRACE && rms >= 0.5) {
-      noiseFloor = level < noiseFloor ? level : noiseFloor + (level - noiseFloor) * (1 - Math.exp(-dt / 3000));
-      const threshold = Math.max(6, noiseFloor * 2.5 + 2);
-      if (rms > threshold) {
-        if (!loudSince) loudSince = t;
-        if (heardSpeech) quietSince = t; // still talking
-        if (t - loudSince >= HOLD) {
-          if (!heardSpeech) speechStart = t;
-          heardSpeech = true;
-          quietSince = t;
-        }
-      } else {
-        loudSince = 0;
-      }
-      recent.push([t, rms]);
-      while (recent.length > 1 && t - recent[1][0] >= HOLD) recent.shift(); // keep one sample at or before t-HOLD
-      // Time based, so slow devices (few animation frames) still see a held level.
-      const held = recent.length >= 2 && t - recent[0][0] >= HOLD * 0.8 ? Math.min(...recent.map((x) => x[1])) : 0;
-      if (!heardSpeech && held > peak) { peak = held; peakAt = t; }
-      if (!heardSpeech && peak > threshold && peak > noiseFloor * 3) { // spoke right away
-        heardSpeech = true;
-        speechStart = quietSince = peakAt;
-      }
-      if (heardSpeech && t - quietSince < 100 && t - speechStart > NOISE_MS) {
-        heardSpeech = false; // never paused: TV or noise, not a child
-        stopListening();
-        return;
-      }
+    det.feed(micLevel(analyser, data), t);
+    heardSpeech = det.heard;
+    anyLoud = det.anyLoud;
+    if (det.noise) { // never paused: TV or noise, not a child
+      stopListening();
+      return;
     }
     const pause = settings.pauseSeconds * 1000;
     // Before the first word, wait long: children often need time to start.
-    if ((heardSpeech && t - quietSince > pause) || (!heardSpeech && t - quietSince > settings.waitSeconds * 1000)) {
+    if ((det.heard && t - det.quietSince > pause) || (!det.heard && t - det.quietSince > settings.waitSeconds * 1000)) {
       stopListening();
       return;
     }

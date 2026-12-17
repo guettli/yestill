@@ -196,7 +196,9 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(tillCard.locator("[name=todayNote]")).toHaveValue("Zoo mit Oma.");
 
   // Games: a round of eight tasks, always ending with stars.
+  await fakeMic(kid);
   await kid.goto("/games.html");
+  await kid.evaluate(() => { window.__clip = { seconds: 4, parts: [["speech", 0, 1, 0.35]] }; }); // until the next page load
   await kid.locator(".topic", { hasText: "Uhr" }).click();
   await expect(kid.locator("svg.clock")).toBeVisible();
   // Saying something that is not one of the answers: a gentle hint, the pictures stay.
@@ -267,6 +269,8 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator(".topic", { hasText: "Foto" })).toHaveCount(0);
 
   await speechDetection(kid);
+  await gameSpeechDetection(kid);
+  await kid.goto("/talk.html");
 
   // Passkey login works after logout.
   // Logout sits in the parent menu, which opens only on a long press.
@@ -277,9 +281,9 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid).toHaveURL(/talk\.html/);
 });
 
-// speechDetection plays generated "microphone" input into the talk page and checks which recordings
-// are sent: a child who talks at once or after a while must be heard; a click, a TV or silence not.
-async function speechDetection(page) {
+// fakeMic replaces the microphone with generated input while window.__clip is set: Chrome's own
+// fake microphone only beeps, which the speech detection rightly ignores.
+async function fakeMic(page) {
   await page.addInitScript(() => {
     const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     navigator.mediaDevices.getUserMedia = async (c) => {
@@ -307,7 +311,8 @@ async function speechDetection(page) {
       const dst = ac.createMediaStreamDestination();
       src.connect(dst);
       // Start when the page listens (not at getUserMedia), so set-up time does not eat the clip.
-      const go = () => (state === "listening" ? src.start() : setTimeout(go, 1));
+      // (The games page asks for the microphone only once it listens.)
+      const go = () => (typeof state === "undefined" || state === "listening" ? src.start() : setTimeout(go, 1));
       go();
       for (const tr of dst.stream.getTracks()) {
         const stop = tr.stop.bind(tr);
@@ -317,6 +322,11 @@ async function speechDetection(page) {
       return dst.stream;
     };
   });
+}
+
+// speechDetection plays generated "microphone" input into the talk page and checks which recordings
+// are sent: a child who talks at once or after a while must be heard; a click, a TV or silence not.
+async function speechDetection(page) {
   await page.goto("/talk.html");
   await expect(page.locator("#mic")).toBeVisible();
   let turns = 0;
@@ -339,6 +349,31 @@ async function speechDetection(page) {
     await page.waitForFunction(() => state === "idle", null, { timeout: 30_000 });
     expect(turns > before, `${name}: sent`).toBe(sent);
     expect(secs, `${name}: listened ${secs}s`).toBeGreaterThanOrEqual(minSecs);
+  }
+  await page.evaluate(() => { window.__clip = null; });
+}
+
+// gameSpeechDetection: the same clips for "Sag es!" in the games.
+async function gameSpeechDetection(page) {
+  await page.goto("/games.html");
+  await page.locator(".topic", { hasText: "Uhr" }).click();
+  await expect(page.locator("#say")).toBeVisible();
+  let sent = 0;
+  page.on("request", (r) => { if (r.url().includes("/api/game/spoken")) sent++; });
+  for (const [name, clip, want] of [
+    ["speech at once", { seconds: 9, parts: [["speech", 0, 1.5, 0.35]] }, true],
+    ["a click at the start", { seconds: 9, parts: [["click", 0.05, 0, 0.9]] }, false],
+    ["a TV in the room", { seconds: 12, parts: [["tv", 0, 12, 0.2]] }, false],
+    ["soft speech after a while", { seconds: 9, parts: [["speech", 1.5, 3, 0.12]] }, true],
+  ]) {
+    await page.evaluate((c) => { window.__clip = c; }, clip);
+    const before = sent;
+    await expect(page.locator("#choices")).not.toHaveClass(/locked/, { timeout: 15_000 });
+    await page.click("#say");
+    await expect(page.locator("#say")).toHaveClass(/listening/);
+    await expect(page.locator("#say")).not.toHaveClass(/listening/, { timeout: 15_000 });
+    await expect(page.locator("#choices")).not.toHaveClass(/locked/, { timeout: 15_000 });
+    expect(sent > before, `game: ${name}: sent`).toBe(want);
   }
   await page.evaluate(() => { window.__clip = null; });
 }

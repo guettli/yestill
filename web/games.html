@@ -82,6 +82,7 @@
 </main>
 <script src="/common.js"></script>
 <script src="/feedback.js"></script>
+<script src="/vad.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 let ctx, current = null, promptAudio = null, questionAudio = null, helpAudio = null, skill = "", rightCount = 0;
@@ -329,19 +330,23 @@ async function sayAnswer() {
       const an = ctx.createAnalyser(); an.fftSize = 1024;
       src = ctx.createMediaStreamSource(stream); src.connect(an);
       const data = new Uint8Array(an.fftSize);
+      // The talk page's detector (vad.js): a click or a TV is not an answer.
       const start = performance.now();
-      let quiet = start;
+      const det = speechDetector(start);
       await new Promise((resolve) => {
         const iv = setInterval(() => {
-          an.getByteTimeDomainData(data);
-          let sum = 0; for (const v of data) sum += (v - 128) * (v - 128);
           const t = performance.now();
-          if (Math.sqrt(sum / data.length) > 6) { said = true; quiet = t; }
-          if ((said && t - quiet > (current && current.parentConfirm ? 2500 : 1800)) || t - start > 8000 || (!said && t - start > 6000) || document.hidden || abortListening) {
+          det.feed(micLevel(an, data), t);
+          const pause = current && current.parentConfirm ? 2500 : 1800;
+          if ((det.heard && t - det.quietSince > pause) || t - start > 8000 ||
+              (!det.heard && t - start > 6000) || document.hidden || abortListening) {
             clearInterval(iv); resolve();
           }
         }, 50);
       });
+      // Only speech above the room counts: no clip of a click goes to STT. Still talking at the
+      // end after 5 s without a pause is a TV, not a child's answer.
+      said = det.heard && !(performance.now() - det.quietSince < 600 && det.quietSince - det.speechStart > 5000);
     } else {
       // Audio level unavailable (e.g. iOS): record a fixed time.
       await sleep(4500);
