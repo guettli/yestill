@@ -598,8 +598,8 @@ func TestEveryGameExplainsItself(t *testing.T) {
 	}{
 		{gameTask{Skill: "hoeren", Choices: pics}, true, "Hör gut zu. Dann tipp auf das richtige Bild."},
 		{gameTask{Skill: "uhr", Choices: words}, true, "Schau auf die Uhr. Dann tipp auf die richtige Antwort."},
-		{gameTask{Skill: "benennen", SpeakOnly: true, Choices: words}, true, "Schau das Bild an. Drück auf das Mikrofon und sag es."},
-		{gameTask{Skill: "nachsprechen", SpeakOnly: true, ParentConfirm: true}, false, "Hör gut zu und sprich mir nach. Sag den Satz. Mama oder Papa tippen dann auf den Daumen."},
+		{gameTask{Skill: "benennen", SpeakOnly: true, Choices: words}, true, "Schau das Bild an. Tipp auf 🎤. Dann sag es laut."},
+		{gameTask{Skill: "nachsprechen", SpeakOnly: true, ParentConfirm: true}, false, "Hör gut zu. Sag den Satz nach. Mama oder Papa tippen dann auf 👍."},
 		{gameTask{Skill: "zaehlen", Count: &gameCount{N: 3}, Choices: pics}, true, "Tipp auf jedes Ding und zähl mit. Dann tipp auf die richtige Zahl."},
 	} {
 		if got := howto(c.t, c.mic); got != c.want {

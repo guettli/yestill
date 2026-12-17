@@ -232,7 +232,12 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   });
   await kid.locator(".topic", { hasText: "Was ist das?" }).click();
   await expect(kid.locator("#say")).toBeVisible();
-  await kid.click("#say");
+  await kid.click("#say"); // during the instruction: skips it, the question follows
+  await expect.poll(() => kid.evaluate(() => window.__stopped)).toBe(true);
+  await expect(kid.locator("#say")).not.toHaveClass(/listening/);
+  await kid.evaluate(() => { window.__stopped = false; });
+  await kid.waitForTimeout(500);
+  await kid.click("#say"); // during the question: stops it and listens
   await expect(kid.locator("#say")).toHaveClass(/listening/);
   expect(await kid.evaluate(() => window.__stopped)).toBe(true);
   await kid.reload();

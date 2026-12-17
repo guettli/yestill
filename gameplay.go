@@ -352,7 +352,7 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	prompt := a.gameSay(r, u, loc.voice(u.Tempo), t.Prompt)
 	out := map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": gameSessionLength, "howto": how}
 	if explain { // the first time in this round: spoken before the question
-		out["howtoAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), how).Audio
+		out["howtoAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), spokenHowto(how)).Audio
 	}
 	if t.help != "" {
 		out["helpAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), t.help).Audio

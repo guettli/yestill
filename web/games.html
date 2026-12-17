@@ -28,7 +28,7 @@
   .gchoices.parent .gchoice { min-width: 0; min-height: 0; padding: 4px 12px; border-width: 2px; opacity: .6; }
   .gchoices.parent .gchoice .e { font-size: 1.2rem; }
   .gchoices.parent .gchoice .l { font-size: 1rem; font-weight: 400; }
-  .gchoices.locked .gchoice { pointer-events: none; }
+  .gchoices.locked .gchoice, #visual.locked .count-item { pointer-events: none; }
   #choices.hint, #visual.hint { animation: none; } /* only their buttons glow */
   .say { font-size: 1.4rem; padding: 12px 26px; border-radius: 20px; }
   .say.big-say { font-size: 2rem; padding: 18px 36px; background: var(--accent); color: #fff; border: none; }
@@ -283,28 +283,41 @@ async function next(fresh) {
   $("howto").textContent = data.howto || "";
   $("howto").hidden = !data.howto;
   $("explain").hidden = !data.howto;
+  $("visual").classList.add("locked"); // counting starts after the question
+  let glowLater = false;
   if (data.howtoAudio) {
     howtoAudio[data.howto] = data.howtoAudio;
-    await explain(); // the first time in this round: what to do, before the question
+    glowLater = await explain(); // the first time in this round: what to do, before the question
     if (!current || current.key !== key) return;
-    if (promptCut || listening) return; // "Sag es!" cut it short: no question over the microphone
     await sleep(300);
+    if (!current || current.key !== key) return;
   }
-  await play(promptAudio);
+  if (!promptCut && !listening) await play(promptAudio); // "Sag es!" may have cut it short already
   if (!current || current.key !== key) return; // a newer task took over
   promptPlaying = false;
-  if (!listening) box.classList.remove("locked"); // "Sag es!" may have cut the question short
+  $("visual").classList.remove("locked");
+  if (!listening) box.classList.remove("locked");
+  if (glowLater && !listening) { // now the pictures can be tapped: show them
+    box.classList.add("hint");
+    setTimeout(() => box.classList.remove("hint"), 2500);
+  }
 }
 
 // explain speaks the instruction while the thing to press (or look at) moves.
+// It returns true when the pictures should glow later (they are locked while it is spoken).
 const howtoAudio = {}; // instruction text -> audio, kept for ❓
+let explaining = false, resultShowing = false;
 async function explain() {
-  const how = current && current.howto;
-  if (!how) return;
-  if (!howtoAudio[how]) howtoAudio[how] = (await api("/api/say", { text: how }).catch(() => ({}))).audio;
+  const how = current && current.howto, key = current && current.key;
+  if (!how) return false;
+  if (!howtoAudio[how]) howtoAudio[how] = (await api("/api/say", { text: how.replace("🎤", "das Mikrofon").replace("👍", "den Daumen") }).catch(() => ({}))).audio;
+  if (!current || current.key !== key) return false; // a new task meanwhile
   const target = (current.speakOnly || current.parentConfirm) && hasMic() ? $("say") : current.count ? $("visual") : $("choices");
-  target.classList.add("hint");
-  try { await play(howtoAudio[how]); } finally { target.classList.remove("hint"); }
+  const later = target === $("choices") && target.classList.contains("locked");
+  if (!later) target.classList.add("hint");
+  explaining = true;
+  try { await play(howtoAudio[how]); } finally { explaining = false; target.classList.remove("hint"); }
+  return later;
 }
 
 async function choose(id, btn) {
@@ -327,6 +340,7 @@ let listening = false, micDenied = false, abortListening = false;
 async function sayAnswer() {
   const box = $("choices");
   if (listening) return;
+  if (explaining) { stopAudio(); return; } // skips the instruction; the question still comes
   if (promptPlaying) {
     // The child wants to answer while the question is still read: stop it and listen.
     // 🔁 then plays the whole question again (for stories also the story).
@@ -430,6 +444,10 @@ async function sayAnswer() {
 }
 
 async function showResult(res) {
+  resultShowing = true;
+  try { await showResultInner(res); } finally { resultShowing = false; }
+}
+async function showResultInner(res) {
   const box = $("choices");
   $("heard").textContent = "";
   for (const b of box.children) {
@@ -495,7 +513,7 @@ window.feedbackContext = () => ({
   heard: $("heard").textContent,
 });
 $("again").onclick = () => { audioCtx(); if (listening) return; if (current && !$("play").hidden) play(promptCut ? promptAudio : questionAudio || promptAudio); };
-$("explain").onclick = () => { audioCtx(); if (listening || promptPlaying) return; explain(); };
+$("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || explaining || resultShowing) return; explain(); };
 $("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
 
 (async () => {

@@ -1,9 +1,11 @@
 package main
 
+import "strings"
+
 // Every game explains itself the first time it comes up in a round, spoken and written: what to
 // look at or listen to, then what to do. Children with Down syndrome usually cannot read the
-// instructions and learn by doing, so the sentences are short and the thing to press moves while
-// they are spoken (games.html).
+// instructions and learn by doing, so the sentences are short, use one verb ("tipp") and name
+// the button by its picture; the thing to press glows (games.html).
 
 // gameIntro is what to look at or listen to, per skill.
 var gameIntro = map[string]string{
@@ -11,7 +13,7 @@ var gameIntro = map[string]string{
 	"wochentage":   "Hör gut zu.",
 	"uhr":          "Schau auf die Uhr.",
 	"wo":           "Hör gut zu.",
-	"nachsprechen": "Hör gut zu und sprich mir nach.",
+	"nachsprechen": "Hör gut zu.",
 	"gefuehle":     "Schau gut hin und hör zu.",
 	"tiere":        "Hör gut zu.",
 	"zusammen":     "Hör gut zu.",
@@ -21,8 +23,8 @@ var gameIntro = map[string]string{
 	"geschichte":   "Hör dir die Geschichte an.",
 }
 
-// howto returns the instruction for a task: the skill's intro and what to do, which depends on
-// how the task is answered (and whether the device can record).
+// howto returns the instruction for a task as shown: the skill's intro and what to do, which
+// depends on how the task is answered (and whether the device can record).
 func howto(t gameTask, mic bool) string {
 	intro := gameIntro[t.Skill]
 	if intro != "" {
@@ -30,11 +32,11 @@ func howto(t gameTask, mic bool) string {
 	}
 	switch {
 	case t.ParentConfirm && mic:
-		return intro + "Drück auf das Mikrofon und sag den Satz."
+		return intro + "Tipp auf 🎤. Dann sag den Satz nach."
 	case t.ParentConfirm:
-		return intro + "Sag den Satz. Mama oder Papa tippen dann auf den Daumen."
+		return intro + "Sag den Satz nach. Mama oder Papa tippen dann auf 👍."
 	case t.SpeakOnly && mic:
-		return intro + "Drück auf das Mikrofon und sag es."
+		return intro + "Tipp auf 🎤. Dann sag es laut."
 	case t.Count != nil:
 		return intro + "Dann tipp auf die richtige Zahl."
 	}
@@ -44,4 +46,9 @@ func howto(t gameTask, mic bool) string {
 		}
 	}
 	return intro + "Dann tipp auf das richtige Bild."
+}
+
+// spokenHowto is the instruction as said aloud: the buttons' pictures as words.
+func spokenHowto(s string) string {
+	return strings.NewReplacer("🎤", "das Mikrofon", "👍", "den Daumen").Replace(s)
 }
