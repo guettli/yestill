@@ -55,23 +55,24 @@ async function load() {
   const targets = rep.targetWords || [];
   const dayList = rep.days || [];
   if (targets.length) out.appendChild(el("p", "Zielwörter: " + targets.join(", ")));
-  if (!dayList.some((d) => d.said || d.tapped)) { out.appendChild(el("p", "In diesem Zeitraum gab es keine Gespräche.", "muted")); return; }
+  if (!dayList.some((d) => d.said || d.tapped || d.gameAnswers)) { out.appendChild(el("p", "In diesem Zeitraum gab es keine Gespräche und keine Spiele.", "muted")); return; }
   const num = (x) => x.toFixed(1).replace(".", ",");
 
   const t = el("table");
-  t.innerHTML = "<tr><th>Tag</th><th>Gesagt</th><th>Verstanden</th><th>Getippt</th><th>Typische Länge (Wörter)</th><th>Zielwörter spontan</th><th>Zielwörter nachgesprochen</th></tr>";
+  t.innerHTML = "<tr><th>Tag</th><th>Gesagt</th><th>Verstanden</th><th>Getippt</th><th>Typische Länge (Wörter)</th><th>Zielwörter spontan</th><th>Zielwörter nachgesprochen</th><th>Spiele: Antworten (davon gesagt / richtig gesagt)</th></tr>";
   for (const d of dayList) {
     const tr = el("tr");
     const share = d.said ? ` (${Math.round(100 * d.understood / d.said)} %)` : "";
     const len = d.medianN >= 5 ? num(d.medianWords) : d.medianN ? `${num(d.medianWords)} (nur ${d.medianN})` : "–";
     for (const v of [day(d.day), d.said || "–", d.said ? d.understood + share : "–", d.tapped || "–", len,
-      d.spontaneous.join(", ") || "–", d.repeated.join(", ") || "–"]) tr.appendChild(el("td", String(v)));
+      d.spontaneous.join(", ") || "–", d.repeated.join(", ") || "–",
+      d.gameAnswers ? `${d.gameAnswers} (${d.gameSpoken} / ${d.gameSpokenRight})` : "–"]) tr.appendChild(el("td", String(v)));
     t.appendChild(tr);
   }
   out.appendChild(t);
 
   for (const d of dayList) {
-    if (!d.said && !d.tapped && !d.parentNote) continue;
+    if (!d.said && !d.tapped && !d.gameAnswers && !d.parentNote) continue;
     const c = el("div", undefined, "card");
     c.appendChild(el("h2", day(d.day)));
     if (d.parentNote) c.appendChild(el("p", "Notiz der Eltern: " + d.parentNote));
@@ -87,6 +88,12 @@ async function load() {
       c.appendChild(el("h3", "Nicht verstanden"));
       const ul = el("ul");
       for (const s of d.unclears) ul.appendChild(el("li", "„" + s + "“", "quote"));
+      c.appendChild(ul);
+    }
+    if (d.gameHeard && d.gameHeard.length) {
+      c.appendChild(el("h3", "In den Spielen gesagt (wie erkannt)"));
+      const ul = el("ul");
+      for (const s of d.gameHeard) ul.appendChild(el("li", s, "quote"));
       c.appendChild(ul);
     }
     if (d.latencyP90) c.appendChild(el("p", `Technik: Zeit bis zur Antwort meist ${num(d.latencyP50)} s, langsamste ${num(d.latencyP90)} s`, "muted noprint"));
