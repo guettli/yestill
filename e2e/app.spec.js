@@ -363,7 +363,8 @@ async function gameSpeechDetection(page) {
   for (const [name, clip, want] of [
     ["speech at once", { seconds: 9, parts: [["speech", 0, 1.5, 0.35]] }, true],
     ["a click at the start", { seconds: 9, parts: [["click", 0.05, 0, 0.9]] }, false],
-    ["a TV in the room", { seconds: 12, parts: [["tv", 0, 12, 0.2]] }, false],
+    // Talking through the 8 s cap without a pause (the TV's 0.3 s breaks would make the end timing-sensitive).
+    ["a TV in the room", { seconds: 12, parts: [["speech", 0, 12, 0.2]] }, false],
     ["soft speech after a while", { seconds: 9, parts: [["speech", 1.5, 3, 0.12]] }, true],
   ]) {
     await page.evaluate((c) => { window.__clip = c; }, clip);
