@@ -8,7 +8,7 @@ import (
 
 // Retention: conversations, notes and game answers of a child are deleted after RETENTION_DAYS
 // (0 = keep forever). Kept are the profile, the memories (the parents see and delete them) and the
-// game cards (the Leitner boxes need more than a year: box 7 comes back after 180 days).
+// game cards (the learning state: after a long break the child does not start over).
 // Open feedback stays until it is marked done, but what the child said is removed from its context.
 
 // purgeOld deletes everything older than cutoff and returns the number of deleted rows.

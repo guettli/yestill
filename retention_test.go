@@ -55,7 +55,7 @@ func TestRetentionPurgesOldData(t *testing.T) {
 		"transcript": 1, "summaries": 1, "game_log": 1, "day_notes": 1, "usage_daily": 1,
 		"feedback":   3, // old open feedback stays until it is done
 		"memories":   2, // parents delete memories themselves
-		"game_cards": 2, // the Leitner boxes need more than a year
+		"game_cards": 2, // the learning state survives a long break
 	}
 	for table, w := range want {
 		if got := count(table); got != w {

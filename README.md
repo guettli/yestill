@@ -182,10 +182,9 @@ Siehe `.env.example`. Wichtig:
 
 Audio und Text gehen an OpenAI (Spracherkennung, Antworten, Sprachausgabe). Aufnahmen werden
 nicht gespeichert, nur Transkripte, Zusammenfassungen und Erinnerungen in der lokalen
-SQLite-Datenbank. Nach `RETENTION_DAYS` Tagen (Standard 365) löscht der Server stündlich Gespräche,
-Elternnotizen, Tagesnotizen, Spielantworten, Verbrauchszahlen und erledigtes Feedback. Es bleiben
-das Profil, die Erinnerungen (die Eltern sehen und löschen sie selbst), der Lernstand der Spiele
-(die Lernboxen brauchen länger als ein Jahr) und offenes Feedback, aus dem aber entfernt wird,
-was das Kind gesagt hat. Für Kinderstimmen
-(Gesundheitsdaten nach DSGVO Art. 9) Datenaufbewahrung und Auftragsverarbeitung bei den Anbietern
-prüfen.
+SQLite-Datenbank. Nach `RETENTION_DAYS` Tagen (Standard 365) löscht der Server stündlich
+Gespräche, Elternnotizen, Tagesnotizen, Spielantworten, Verbrauchszahlen und erledigtes Feedback.
+Es bleiben das Profil, die Erinnerungen (die Eltern sehen und löschen sie selbst), der Lernstand
+der Spiele (sonst finge das Kind nach einer langen Pause von vorn an) und offenes Feedback, aus dem
+aber entfernt wird, was das Kind gesagt hat. Für Kinderstimmen (Gesundheitsdaten nach DSGVO
+Art. 9) Datenaufbewahrung und Auftragsverarbeitung bei den Anbietern prüfen.
