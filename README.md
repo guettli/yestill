@@ -176,10 +176,15 @@ Siehe `.env.example`. Wichtig:
 - `MAX_TURNS_PER_DAY` Kostenbremse pro Kind
 - `MAX_STT_PER_DAY` Spracherkennungen pro Kind und Tag (Gespräch und Spiele, Standard 600): schützt vor einem hängenden Mikrofon
 - `TZ` (Standard `Europe/Berlin`), `SUMMARY_IDLE_SECONDS` (Standard 600)
+- `RETENTION_DAYS` (Standard 365, `0` = nie löschen): siehe Datenschutz
 
 ## Datenschutz
 
 Audio und Text gehen an OpenAI (Spracherkennung, Antworten, Sprachausgabe). Aufnahmen werden
 nicht gespeichert, nur Transkripte, Zusammenfassungen und Erinnerungen in der lokalen
-SQLite-Datenbank. Für Kinderstimmen (Gesundheitsdaten nach DSGVO Art. 9) Datenaufbewahrung und
-Auftragsverarbeitung bei den Anbietern prüfen.
+SQLite-Datenbank. Nach `RETENTION_DAYS` Tagen (Standard 365) löscht der Server stündlich Gespräche,
+Elternnotizen, Tagesnotizen, Spielantworten, Verbrauchszahlen und erledigtes Feedback. Es bleiben
+das Profil, die Erinnerungen (die Eltern sehen und löschen sie selbst), der Lernstand der Spiele
+(die Lernboxen brauchen länger als ein Jahr) und offenes Feedback. Für Kinderstimmen
+(Gesundheitsdaten nach DSGVO Art. 9) Datenaufbewahrung und Auftragsverarbeitung bei den Anbietern
+prüfen.

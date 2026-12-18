@@ -209,9 +209,14 @@ func (a *app) summaryLoop() {
 	last := time.Time{}
 	for range time.Tick(tick) {
 		a.summarizeIdle(context.Background())
-		if time.Since(last) > time.Hour { // photos of past days are not kept
+		if time.Since(last) > time.Hour { // photos of past days and old data are not kept
 			if err := a.db.purgeDayPhotos(time.Now()); err != nil {
 				log.Printf("photos: %v", err)
+			}
+			if n, err := a.purgeExpired(time.Now()); err != nil {
+				log.Printf("retention: %v", err)
+			} else if n > 0 {
+				log.Printf("retention: deleted %d old rows", n)
 			}
 			last = time.Now()
 		}

@@ -34,6 +34,7 @@ type config struct {
 	TTSVoice             string
 	MaxTurnsPerDay       int
 	MaxSTTPerDay         int
+	RetentionDays        int // conversations and game answers older than this are deleted; 0 = never
 	ConversationMaxTurns int
 	FakeAI               bool
 	AdminSetupToken      string
@@ -70,6 +71,7 @@ func loadConfig() config {
 		TTSVoice:             env("TTS_VOICE", "coral"),
 		MaxTurnsPerDay:       envInt("MAX_TURNS_PER_DAY", 300),
 		MaxSTTPerDay:         envInt("MAX_STT_PER_DAY", 600),
+		RetentionDays:        envInt("RETENTION_DAYS", 365),
 		ConversationMaxTurns: envInt("CONVERSATION_MAX_TURNS", 15),
 		FakeAI:               os.Getenv("FAKE_AI") == "1",
 		AdminSetupToken:      os.Getenv("ADMIN_SETUP_TOKEN"),
