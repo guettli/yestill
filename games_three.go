@@ -249,6 +249,13 @@ var namingNouns = append(append([]noun{}, listenNouns...),
 	noun{"Löffel", "🥄", "der"}, noun{"Bett", "🛏️", "das"}, noun{"Zug", "🚆", "der"}, noun{"Fahrrad", "🚲", "das"},
 	noun{"Jacke", "🧥", "die"}, noun{"Hose", "👖", "die"}, noun{"Sonne", "☀️", "die"}, noun{"Mond", "🌙", "der"},
 	noun{"Brot", "🍞", "das"}, noun{"Käse", "🧀", "der"}, noun{"Pferd", "🐴", "das"}, noun{"Kuh", "🐄", "die"},
+	// Everyday words that speech therapists often practise (append only: card keys use the word).
+	noun{"Zahnbürste", "🪥", "die"}, noun{"Tasse", "☕", "die"}, noun{"Glas", "🥛", "das"}, noun{"Tasche", "👜", "die"},
+	noun{"Brille", "👓", "die"}, noun{"Stuhl", "🪑", "der"}, noun{"Schlüssel", "🔑", "der"}, noun{"Handy", "📱", "das"},
+	noun{"Teddy", "🧸", "der"}, noun{"Erdbeere", "🍓", "die"}, noun{"Karotte", "🥕", "die"}, noun{"Maus", "🐭", "die"},
+	noun{"Schwein", "🐷", "das"}, noun{"Hase", "🐰", "der"}, noun{"Flugzeug", "✈️", "das"}, noun{"Boot", "⛵", "das"},
+	noun{"Regenschirm", "☂️", "der"}, noun{"Nase", "👃", "die"}, noun{"Ohr", "👂", "das"}, noun{"Hand", "✋", "die"},
+	noun{"Fuß", "🦶", "der"},
 )
 
 // targetNamingKeys returns the naming cards of the child's target words (from the speech
@@ -325,6 +332,9 @@ var namingAlts = map[string][]string{
 	"Hund": {"Wauwau"}, "Jacke": {"Mantel"}, "Pferd": {"Pony"}, "Kuchen": {"Torte"},
 	"Zug": {"Eisenbahn", "Lok"}, "Fahrrad": {"Rad"}, "Blume": {"Blüte"}, "Ente": {"Vogel"},
 	"Katze": {"Miezi", "Mieze"}, "Auto": {"Brumm"}, "Ball": {"Fußball"},
+	"Tasse": {"Kaffee", "Tee", "Becher"}, "Glas": {"Milch"}, "Tasche": {"Handtasche"}, "Handy": {"Telefon"},
+	"Teddy": {"Teddybär"}, "Karotte": {"Möhre", "Mohrrübe", "Möhrchen"}, "Hase": {"Kaninchen"},
+	"Flugzeug": {"Flieger"}, "Boot": {"Schiff", "Segelboot"}, "Regenschirm": {"Schirm"},
 }
 
 var soundAlts = map[string][]string{"Roar": {"Roaar", "Brüll", "Grr"}, "Kikeriki": {"Kickeriki"}, "Miau": {"Mau"}}

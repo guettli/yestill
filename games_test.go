@@ -703,3 +703,39 @@ func TestTargetWordFirstAfterLevelTwoOpens(t *testing.T) {
 		}
 	}
 }
+
+// No naming word (or other word for it) may count as another picture: a child saying "Eis"
+// must not solve "Ei". Pictures must be unique too.
+func TestNamingWordsAreDistinct(t *testing.T) {
+	said := map[string][]string{}
+	emojis := map[string]string{}
+	for _, n := range namingNouns {
+		said[n.Word] = append([]string{n.Word}, namingAlts[n.Word]...)
+		if other, ok := emojis[n.Emoji]; ok {
+			t.Errorf("%s and %s share the picture %s", n.Word, other, n.Emoji)
+		}
+		emojis[n.Emoji] = n.Word
+		if n.Article != "der" && n.Article != "die" && n.Article != "das" {
+			t.Errorf("%s: article %q", n.Word, n.Article)
+		}
+	}
+	for a, words := range said {
+		for b, other := range said {
+			if a == b {
+				continue
+			}
+			for _, w := range words {
+				for _, o := range other {
+					if saysWord(w, o) {
+						t.Errorf("saying %q (for %s) would also count as %s (%q)", w, a, b, o)
+					}
+				}
+			}
+		}
+	}
+	for alt := range namingAlts {
+		if _, ok := said[alt]; !ok {
+			t.Errorf("namingAlts has %s, which is not a naming word", alt)
+		}
+	}
+}
