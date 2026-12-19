@@ -323,9 +323,10 @@ async function readChoices(key) {
   for (const b of $("choices").children) {
     const audio = choiceAudio && choiceAudio[b.dataset.id];
     if (!audio || !current || current.key !== key || listening) return;
+    const had = b.classList.contains("hint"); // the right answer after a miss keeps glowing
     b.classList.add("hint");
     let whole;
-    try { whole = await play(audio); } finally { b.classList.remove("hint"); }
+    try { whole = await play(audio); } finally { if (!had) b.classList.remove("hint"); }
     if (!whole) return;
   }
 }
@@ -351,6 +352,7 @@ async function choose(id, btn) {
   const box = $("choices");
   if (box.classList.contains("locked")) return;
   box.classList.add("locked");
+  stopAudio(); // also a card still being read (🔁)
   let res;
   try {
     res = await api("/api/game/answer", { key: current.key, choice: id, noMic: !(window.MediaRecorder && navigator.mediaDevices) }); // a device without any mic; not a refused one
@@ -554,11 +556,12 @@ window.feedbackContext = () => ({
 $("again").onclick = async () => {
   audioCtx();
   if (listening || !current || $("play").hidden) return;
+  stopAudio();
   const key = current.key;
   const whole = await play(promptCut ? promptAudio : questionAudio || promptAudio);
   if (whole && choiceAudio && !promptPlaying && current && current.key === key) await readChoices(key);
 };
-$("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || explaining || resultShowing) return; explain(); };
+$("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || explaining || resultShowing) return; stopAudio(); explain(); };
 $("more").onclick = () => { audioCtx(); $("more").classList.remove("hint"); rightCount = 0; loadCues(); next(true); };
 
 (async () => {
