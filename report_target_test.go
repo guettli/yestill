@@ -1,0 +1,34 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// The report shows the target words of "Was ist das?": said and recognised, or only tapped.
+func TestReportTargetWordsInNamingGame(t *testing.T) {
+	now := time.Now()
+	g := func(key, choice string, correct bool) gameLogLine {
+		return gameLogLine{ts: now, key: key, choice: choice, correct: correct}
+	}
+	games := []gameLogLine{
+		g("benennen:1:Ball", "🎤 Ball („Ball“)", true), // said
+		g("benennen:1:Schuh", "💡 Schuh", true),        // tapped after the help
+		g("benennen:1:Kuh", "Pferd", false),           // missed
+		g("benennen:1:Hund", "🎤 Hund („Hund“)", true), // said, but not a target word
+		g("hoeren:1:Ball", "Ball", true),              // another game
+		g("benennen:1:Ball", "🎤 Ball („Ball“)", true), // twice: listed once
+	}
+	rep := buildReport(nil, games, nil, nil, "Ball\nSchuhe anziehen\nKühe", now, now)
+	if len(rep) != 1 {
+		t.Fatalf("days: %d", len(rep))
+	}
+	d := rep[0]
+	if strings.Join(d.GameTargetSaid, ",") != "Ball" || strings.Join(d.GameTargetTapped, ",") != "Schuh,Kuh" {
+		t.Fatalf("said %v, tapped %v", d.GameTargetSaid, d.GameTargetTapped)
+	}
+	if empty := buildReport(nil, nil, nil, nil, "", now, now)[0]; empty.GameTargetSaid == nil || empty.GameTargetTapped == nil {
+		t.Error("empty lists must be [] in JSON, not null")
+	}
+}

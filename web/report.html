@@ -44,6 +44,14 @@ if (!/^\d+$/.test(id || "")) document.body.textContent = "Ungültiger Link.";
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const day = (d) => new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
 
+// Target words in the naming game: said (recognised), or only tapped / with help.
+function targetGame(d) {
+  const parts = [];
+  if ((d.gameTargetSaid || []).length) parts.push("gesagt: " + d.gameTargetSaid.join(", "));
+  if ((d.gameTargetTapped || []).length) parts.push("getippt/mit Hilfe: " + d.gameTargetTapped.join(", "));
+  return parts.join("; ") || "–";
+}
+
 async function load() {
   const days = $("days").value;
   $("csv").href = `/api/admin/users/${encodeURIComponent(id)}/report?days=${days}&format=csv`;
@@ -59,14 +67,15 @@ async function load() {
   const num = (x) => x.toFixed(1).replace(".", ",");
 
   const t = el("table");
-  t.innerHTML = "<tr><th>Tag</th><th>Gesagt</th><th>Verstanden</th><th>Getippt</th><th>Typische Länge (Wörter)</th><th>Zielwörter spontan</th><th>Zielwörter nachgesprochen</th><th>Spiele: Antworten (richtig ohne Hilfe / richtig gesagt)</th></tr>";
+  t.innerHTML = "<tr><th>Tag</th><th>Gesagt</th><th>Verstanden</th><th>Getippt</th><th>Typische Länge (Wörter)</th><th>Zielwörter spontan</th><th>Zielwörter nachgesprochen</th><th>Spiele: Antworten (richtig ohne Hilfe / richtig gesagt)</th><th>Zielwörter in „Was ist das?“</th></tr>";
   for (const d of dayList) {
     const tr = el("tr");
     const share = d.said ? ` (${Math.round(100 * d.understood / d.said)} %)` : "";
     const len = d.medianN >= 5 ? num(d.medianWords) : d.medianN ? `${num(d.medianWords)} (nur ${d.medianN})` : "–";
     for (const v of [day(d.day), d.said || "–", d.said ? d.understood + share : "–", d.tapped || "–", len,
       d.spontaneous.join(", ") || "–", d.repeated.join(", ") || "–",
-      d.gameAnswers ? `${d.gameAnswers} (${d.gameRight} / ${d.gameSpoken})` : "–"]) tr.appendChild(el("td", String(v)));
+      d.gameAnswers ? `${d.gameAnswers} (${d.gameRight} / ${d.gameSpoken})` : "–",
+      targetGame(d)]) tr.appendChild(el("td", String(v)));
     t.appendChild(tr);
   }
   out.appendChild(t);

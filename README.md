@@ -83,7 +83,8 @@ Unter `/admin.html` pro Kind:
 - **Bericht** für Eltern und Logopädie (7–90 Tage, drucken/PDF oder CSV): gesagt/verstanden,
   typische Länge, Zielwörter spontan oder nachgesprochen, längste Äußerungen, Notizen;
   aus den Spielen: Antworten, davon richtig ohne Hilfe und richtig gesagt (nur erkannte Wörter;
-  Tippen und „👍 Gesagt“ der Eltern zählen nicht als gesagt), mit Beispielen wie erkannt.
+  Tippen und „👍 Gesagt“ der Eltern zählen nicht als gesagt), mit Beispielen wie erkannt, und
+  welche Zielwörter das Kind in „Was ist das?“ gesagt oder nur getippt hat.
 - **Tschüss-Knopf hervorheben** nach einer Übungszeit (Standard 10 Minuten).
 - **Feedback:** Auf jeder Seite unten rechts 💬: schreiben oder diktieren, die Seite und was gerade
   zu sehen war gehen mit. Im Admin-Bereich oben gesammelt, „Erledigt“ abhaken, offene als Markdown
