@@ -29,6 +29,8 @@
   .gchoices.parent .gchoice .e { font-size: 1.2rem; }
   .gchoices.parent .gchoice .l { font-size: 1rem; font-weight: 400; }
   .gchoices.locked .gchoice, #visual.locked .count-item { pointer-events: none; }
+  /* Not tappable yet (the question is still read): a bit pale, so an early tap is not a surprise. */
+  .gchoices.waiting .gchoice:not(.hint) { opacity: .7; }
   #choices.hint, #visual.hint { animation: none; } /* only their buttons glow */
   .say { font-size: 1.4rem; padding: 12px 26px; border-radius: 20px; }
   .say.big-say { font-size: 2rem; padding: 18px 36px; background: var(--accent); color: #fff; border: none; }
@@ -56,7 +58,7 @@
 <body>
 <main>
   <div class="topbar">
-    <a href="/talk.html"><button aria-label="Zurück zum Sprechen">🎤 Sprechen</button></a>
+    <a href="/talk.html"><button aria-label="Zurück zum Sprechen">🏠</button></a>
     <div class="dots" id="dots"></div>
     <span class="row" style="gap:8px">
       <button id="explain" aria-label="Wie geht das?" hidden>❓</button>
@@ -67,7 +69,7 @@
   <section id="pick" class="games">
     <div class="prompt">Was möchtest du spielen?</div>
     <div class="skills" id="skills"></div>
-    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). Am Anfang am besten zusammen spielen.</p>
+    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). Am Anfang am besten zusammen spielen, zum Beispiel mit 👂 Zuhören. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen.</p>
   </section>
 
   <section id="play" class="games" hidden>
@@ -96,7 +98,13 @@
 <script src="/vad.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-let ctx, current = null, promptAudio = null, questionAudio = null, helpAudio = null, skill = "", rightCount = 0;
+let ctx, current = null, promptAudio = null, questionAudio = null, helpAudio = null, choiceAudio = null, skill = "", rightCount = 0;
+// Short sentences of the games ("Tipp drauf!" …), loaded once per page.
+let cues = {}, cuesLoading = null;
+function loadCues() {
+  if (!cuesLoading) cuesLoading = api("/api/game/cues").then((c) => { cues = c; }).catch(() => { cuesLoading = null; });
+  return cuesLoading;
+}
 const hasMic = () => !!(window.MediaRecorder && navigator.mediaDevices) && !micDenied;
 
 function audioCtx() {
@@ -113,17 +121,18 @@ async function play(b64) {
     const buf = await audioCtx().decodeAudioData(bytes.buffer);
     if (gen !== playGen) return; // stopped while decoding
     if (currentSource) { try { currentSource.stop(); } catch {} }
-    await new Promise((resolve) => {
+    // true: the clip played to its end (not cut by another clip or stopAudio).
+    return await new Promise((resolve) => {
       const src = ctx.createBufferSource();
       src.buffer = buf;
       src.connect(ctx.destination);
-      src.onended = resolve;
+      src.onended = () => resolve(currentSource === src && gen === playGen);
       // iOS may suspend audio (screen locked): never wait forever.
-      setTimeout(resolve, buf.duration * 1000 + 1500);
+      setTimeout(() => resolve(currentSource === src && gen === playGen), buf.duration * 1000 + 1500);
       currentSource = src;
       src.start();
     });
-  } catch (e) { console.error(e); }
+  } catch (e) { console.error(e); return false; }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // stopAudio silences whatever plays or is about to play (before the microphone opens).
@@ -240,6 +249,7 @@ async function next(fresh) {
   promptAudio = data.audio;
   questionAudio = data.questionAudio || null;
   helpAudio = data.helpAudio || null;
+  choiceAudio = data.choiceAudio || null; // written answers: id -> audio, read while the card glows
   dots(data.count, data.of);
   $("pick").hidden = true; $("end").hidden = true; $("play").hidden = false;
   keepAwake();
@@ -262,7 +272,7 @@ async function next(fresh) {
   $("say").hidden = !hasMic();
   const box = $("choices");
   box.innerHTML = "";
-  box.classList.add("locked"); // first listen, then choose
+  box.classList.add("locked", "waiting"); // first listen, then choose
   for (const c of current.choices) {
     const b = document.createElement("button");
     b.className = "gchoice";
@@ -292,14 +302,32 @@ async function next(fresh) {
     await sleep(300);
     if (!current || current.key !== key) return;
   }
-  if (!promptCut && !listening) await play(promptAudio); // "Sag es!" may have cut it short already
+  let whole = false;
+  if (!promptCut && !listening) whole = await play(promptAudio); // "Sag es!" may have cut it short already
   if (!current || current.key !== key) return; // a newer task took over
+  if (whole && choiceAudio) await readChoices(key); // 🔁 or "Sag es!" during the question: skip
+  if (!current || current.key !== key) return;
   promptPlaying = false;
   $("visual").classList.remove("locked");
+  box.classList.remove("waiting");
   if (!listening) box.classList.remove("locked");
   if (glowLater && !listening) { // now the pictures can be tapped: show them
     box.classList.add("hint");
     setTimeout(() => box.classList.remove("hint"), 2500);
+  }
+}
+
+// readChoices reads written answers one by one while each card glows, so a child who cannot read
+// knows which card says what. It stops when something else plays or "Sag es!" listens.
+async function readChoices(key) {
+  for (const b of $("choices").children) {
+    const audio = choiceAudio && choiceAudio[b.dataset.id];
+    if (!audio || !current || current.key !== key || listening) return;
+    const had = b.classList.contains("hint"); // the right answer after a miss keeps glowing
+    b.classList.add("hint");
+    let whole;
+    try { whole = await play(audio); } finally { if (!had) b.classList.remove("hint"); }
+    if (!whole) return;
   }
 }
 
@@ -324,6 +352,7 @@ async function choose(id, btn) {
   const box = $("choices");
   if (box.classList.contains("locked")) return;
   box.classList.add("locked");
+  stopAudio(); // also a card still being read (🔁)
   let res;
   try {
     res = await api("/api/game/answer", { key: current.key, choice: id, noMic: !(window.MediaRecorder && navigator.mediaDevices) }); // a device without any mic; not a refused one
@@ -356,7 +385,7 @@ async function sayAnswer() {
   const btn = $("say");
   btn.classList.add("listening");
   btn.textContent = "👂 Ich höre …";
-  let stream = null, src = null, chunks = [], said = false, recorder = null;
+  let stream = null, src = null, chunks = [], said = false, recorder = null, heardNothing = false, heardAny = false;
   try {
     audioCtx();
     try {
@@ -394,18 +423,20 @@ async function sayAnswer() {
       // Only speech above the room counts: no clip of a click goes to STT. Still talking at the
       // end after 5 s without a pause is a TV, not a child's answer.
       said = det.heard && !(performance.now() - det.quietSince < 600 && det.quietSince - det.speechStart > 5000);
+      heardAny = det.heard; // a TV is not "nothing"
     } else {
       // Audio level unavailable (e.g. iOS): record a fixed time.
       await sleep(4500);
-      said = true;
+      said = true; heardAny = true;
     }
+    heardNothing = !heardAny && !document.hidden && !abortListening;
     if (document.hidden || abortListening) said = false; // left the page or opened feedback: discard
     abortListening = false;
     recorder.stop();
     await stopped;
   } catch (e) {
     console.error(e);
-    said = false;
+    said = false; heardNothing = false;
   } finally {
     if (src) src.disconnect();
     if (stream) stream.getTracks().forEach((t) => t.stop());
@@ -413,7 +444,11 @@ async function sayAnswer() {
     btn.textContent = "🎤 Sag es!";
     listening = false;
   }
-  if (!said || !current || current.key !== key) { box.classList.remove("locked"); return; } // nothing said: no pressure
+  if (!said || !current || current.key !== key) { // nothing said: no pressure, but say so
+    box.classList.remove("locked");
+    if (heardNothing && current && current.key === key) play(cues.notHeard);
+    return;
+  }
   btn.textContent = "💭 …";
   const fd = new FormData();
   fd.append("key", key);
@@ -466,6 +501,8 @@ async function showResultInner(res) {
   // Errorless: show and say the right answer, then the child taps it and ends with a success.
   for (const c of res.clips) await play(c);
   const right = [...box.children].find((b) => b.dataset.id === res.answer);
+  right.classList.add("hint"); // glows until it is tapped
+  play(cues.tap);
   await new Promise((resolve) => {
     for (const b of box.children) b.onclick = null;
     right.onclick = resolve;
@@ -473,6 +510,8 @@ async function showResultInner(res) {
     for (const b of box.children) if (b !== right) b.style.pointerEvents = "none";
   });
   box.classList.add("locked");
+  right.classList.remove("hint");
+  stopAudio();
   celebrate();
   await play(res.after);
   await sleep(500);
@@ -491,6 +530,8 @@ function finish() {
   $("stars").textContent = "⭐".repeat(Math.max(1, rightCount)); // only what went well
   dots(0, 0);
   $("explain").hidden = true;
+  $("more").classList.add("hint");
+  play(cues.end);
 }
 
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
@@ -512,9 +553,16 @@ window.feedbackContext = () => ({
   screen: !$("play").hidden ? "Aufgabe" : !$("end").hidden ? "Ende der Runde" : "Auswahl",
   heard: $("heard").textContent,
 });
-$("again").onclick = () => { audioCtx(); if (listening) return; if (current && !$("play").hidden) play(promptCut ? promptAudio : questionAudio || promptAudio); };
-$("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || explaining || resultShowing) return; explain(); };
-$("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
+$("again").onclick = async () => {
+  audioCtx();
+  if (listening || !current || $("play").hidden) return;
+  stopAudio();
+  const key = current.key;
+  const whole = await play(promptCut ? promptAudio : questionAudio || promptAudio);
+  if (whole && choiceAudio && !promptPlaying && current && current.key === key) await readChoices(key);
+};
+$("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || explaining || resultShowing) return; stopAudio(); explain(); };
+$("more").onclick = () => { audioCtx(); $("more").classList.remove("hint"); rightCount = 0; loadCues(); next(true); };
 
 (async () => {
   try {
@@ -530,7 +578,7 @@ $("more").onclick = () => { audioCtx(); rightCount = 0; next(true); };
     b.innerHTML = `<span class="topic-emoji"></span><span class="topic-label"></span>`;
     b.querySelector(".topic-emoji").textContent = s.emoji;
     b.querySelector(".topic-label").textContent = s.label;
-    b.onclick = () => { audioCtx(); skill = s.id; rightCount = 0; next(true); };
+    b.onclick = () => { audioCtx(); skill = s.id; rightCount = 0; loadCues(); next(true); };
     box.appendChild(b);
   }
 })();
