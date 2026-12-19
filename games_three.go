@@ -301,7 +301,7 @@ func init() {
 						n = x
 					}
 				}
-				other := nounIn(namingNouns, pickOthers(pool, n.Word, 1)[0])
+				other := nounIn(namingNouns, pickOthers(pool, n.Word, 1, soundAlikes(n.Word, pool)...)[0])
 				cs := []gameChoice{{ID: n.Word, Label: n.Word, Alt: namingAlts[n.Word]}, {ID: other.Word, Label: other.Word, Alt: namingAlts[other.Word]}}
 				help := "Ist das " + n.indefinite() + " oder " + other.indefinite() + "?"
 				if rand.IntN(2) == 0 {
@@ -325,6 +325,48 @@ func init() {
 				Choices: cs, answer: an.Sound, said: subject + " sagt " + an.Sound + ".", help: an.Sound + " oder " + other + "?"}
 		},
 	})
+}
+
+// soundAlikes returns the words of pool that sound almost like w (Brot/Boot, Tasse/Tasche,
+// Hase/Hose): offered together in the help, a misheard right answer would count as the other one.
+func soundAlikes(w string, pool []string) []string {
+	norm := func(x string) string { return strings.ReplaceAll(foldWord(x), "sch", "s") }
+	a := norm(w)
+	var out []string
+	for _, p := range pool {
+		if p != w && editDistanceAtMost1(a, norm(p)) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// editDistanceAtMost1 says whether a and b differ by at most one letter changed, added or removed.
+func editDistanceAtMost1(a, b string) bool {
+	x, y := []rune(a), []rune(b)
+	if len(x) > len(y) {
+		x, y = y, x
+	}
+	if len(y)-len(x) > 1 {
+		return false
+	}
+	i, j, diff := 0, 0, 0
+	for i < len(x) && j < len(y) {
+		if x[i] == y[j] {
+			i++
+			j++
+			continue
+		}
+		diff++
+		if diff > 1 {
+			return false
+		}
+		if len(x) == len(y) {
+			i++
+		}
+		j++
+	}
+	return diff+(len(y)-j)+(len(x)-i) <= 1
 }
 
 // Other words a child may say for a picture.
