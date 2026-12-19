@@ -75,6 +75,9 @@ type gameSkill struct {
 	// SpeakOnly skills are answered by speaking (naming). They are never used as the easy task
 	// after a miss, at most twice in a mixed round, and not at all without a microphone.
 	SpeakOnly bool
+	// Reading skills have written answers only (weekdays, clock). Mixed rounds start them only
+	// after the child knows a few picture tasks, and never as the easy task after a miss.
+	Reading bool
 	// ready, if set, says whether a new item may be offered yet (e.g. only categories the child
 	// already knows).
 	ready func(level int, item string, cards []gameCard) bool
@@ -226,7 +229,7 @@ var gameSkills = []*gameSkill{
 		},
 	},
 	{
-		ID: "wochentage", Emoji: "📅", Label: "Wochentage", Levels: 3,
+		ID: "wochentage", Emoji: "📅", Label: "Wochentage", Levels: 3, Reading: true,
 		items: func(level int) []string {
 			if level == 1 {
 				return []string{"heute"}
@@ -265,7 +268,7 @@ var gameSkills = []*gameSkill{
 		},
 	},
 	{
-		ID: "uhr", Emoji: "🕐", Label: "Uhr", Levels: 3,
+		ID: "uhr", Emoji: "🕐", Label: "Uhr", Levels: 3, Reading: true,
 		items: func(level int) []string {
 			var out []string
 			for h := 1; h <= 12; h++ {

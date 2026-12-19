@@ -216,6 +216,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
     await first.click();
     await expect(kid.locator(".gchoice.right")).toHaveCount(1);
     if (!(await first.evaluate((el) => el.classList.contains("right")))) {
+      await expect(kid.locator(".gchoice.right")).toHaveClass(/hint/, { timeout: 10_000 }); // "Tipp drauf!": it glows
       await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });
       await kid.locator(".gchoice.right").click();
     }
@@ -223,6 +224,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   }
   await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
   await expect(kid.locator("#stars")).toContainText("⭐");
+  await expect(kid.locator("#more")).toHaveClass(/hint/); // what to tap next glows
 
   // Naming: say the word; the written words are a help.
   await kid.goto("/games.html");

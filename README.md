@@ -58,6 +58,10 @@ Kurze Aufgaben mit Bildern zum Antippen oder Sagen („🎤 Sag es!“), in Rund
 - **Sprechen zählt doppelt:** Eine richtig gesagte Antwort bekommt „Super gesagt!“. Eine
   unklare oder andere gesagte Antwort wird nicht gewertet („Tipp auf das Bild!“).
 - Neue Aufgaben starten mit zwei Bildern, bekannte mit drei.
+- **Für Kinder, die nicht lesen:** Geschriebene Antworten (Uhr, Wochentage, Gegenteile) liest die
+  App nach der Frage vor. In „🎲 Alles gemischt“ kommen Uhr und Wochentage erst, wenn das Kind fünf
+  Aufgaben sicher kann. Nach einem Fehler leuchtet die richtige Antwort („Tipp drauf!“), wenn
+  „Sag es!“ nichts hört, sagt die App das, und am Ende der Runde sagt sie „Toll gemacht!“.
 - Im Admin-Bereich zeigt **Spiele** pro Bereich Stufe, gesehene und sicher gelöste Aufgaben.
 
 ## Was die Eltern (Admins) einstellen

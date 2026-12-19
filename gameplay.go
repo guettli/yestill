@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 type gameCard struct {
@@ -106,6 +108,7 @@ func (s *store) recordAnswer(userID int64, t gameTask, choice, outcome string, r
 const (
 	gameSessionLength = 8 // tasks per round
 	unlockAfter       = 3 // secure cards (box >= 3) of a level before the next level opens
+	readingAfter      = 5 // secure cards before mixed rounds bring new reading tasks (clock, weekdays)
 )
 
 // unlockedLevel is the highest level of a skill the child may get new tasks from.
@@ -182,7 +185,7 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string,
 		}
 		var easy []*gameSkill
 		for _, s := range skills {
-			if !s.SpeakOnly {
+			if !s.SpeakOnly && !s.Reading {
 				easy = append(easy, s)
 			}
 		}
@@ -210,9 +213,18 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string,
 	for _, c := range cards {
 		have[c.Key] = true
 	}
+	secure := 0
+	for _, c := range cards {
+		if c.Box >= 3 {
+			secure++
+		}
+	}
 	for range skills {
 		s := skills[sess.skillIdx%len(skills)]
 		sess.skillIdx++
+		if s.Reading && only == "" && secure < readingAfter {
+			continue // a first mixed round: pictures, not written answers
+		}
 		level := unlockedLevel(s, cards)
 		fresh := func(l int, it string) bool {
 			k := cardKey(s.ID, l, it)
@@ -376,6 +388,43 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	if t.Question != "" {
 		out["questionAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), t.Question).Audio
+	}
+	if s := sayChoices(t); s != "" { // written answers: read them, in the order shown
+		out["choicesAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), s).Audio
+	}
+	writeJSON(w, out)
+}
+
+// sayChoices reads written answers aloud for children who cannot read ("Drei Uhr oder fünf
+// Uhr?"); empty when the choices are pictures or the task is answered by speaking.
+func sayChoices(t gameTask) string {
+	if t.SpeakOnly || t.ParentConfirm || t.Count != nil || len(t.Choices) < 2 {
+		return ""
+	}
+	var words []string
+	for _, c := range t.Choices {
+		if c.Emoji != "" || c.Scene != nil || c.Label == "" {
+			return ""
+		}
+		words = append(words, c.Label)
+	}
+	s := strings.Join(words[:len(words)-1], ", ") + " oder " + words[len(words)-1] + "?"
+	first, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(first)) + s[size:]
+}
+
+// gameCueTexts are short sentences the games page plays itself.
+var gameCueTexts = map[string]string{
+	"tap":      "Tipp drauf!",                                 // after a miss: tap the right answer
+	"notHeard": "Ich habe nichts gehört. Versuch es nochmal!", // "Sag es!" heard nothing
+	"end":      "Toll gemacht! Die Runde ist fertig.",
+}
+
+func (a *app) gameCues(w http.ResponseWriter, r *http.Request, u *user) {
+	voice := localeFor(u.Lang).voice(u.Tempo)
+	out := map[string]string{}
+	for k, text := range gameCueTexts {
+		out[k] = a.gameSay(r, u, voice, text).Audio
 	}
 	writeJSON(w, out)
 }

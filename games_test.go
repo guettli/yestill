@@ -768,3 +768,84 @@ func TestSoundAlikesAreNotOfferedTogether(t *testing.T) {
 		}
 	}
 }
+
+// A new child's first mixed round brings picture tasks, not the clock or weekdays (written
+// answers). Chosen on purpose (or after a few secure tasks) they come as before.
+func TestReadingSkillsWaitInMixedRounds(t *testing.T) {
+	now := time.Now()
+	sess := &gameSession{}
+	for i := 0; i < 40; i++ {
+		k := chooseNext(sess, nil, now, "", false)
+		if s := skillByID(strings.Split(k, ":")[0]); s == nil || s.Reading {
+			t.Fatalf("first mixed round offered %s", k)
+		}
+		sess.recent = nil
+	}
+	if k := chooseNext(&gameSession{}, nil, now, "uhr", false); !strings.HasPrefix(k, "uhr:") {
+		t.Fatalf("chosen on purpose: got %s", k)
+	}
+	var cards []gameCard
+	for i, w := range []string{"Apfel", "Hund", "Katze", "Ball", "Haus"} {
+		cards = append(cards, gameCard{Key: cardKey("benennen", 1, w), Skill: "benennen", Level: 1, Box: 3, Due: now.Add(time.Duration(i+1) * 24 * time.Hour)})
+	}
+	reading := false
+	sess = &gameSession{}
+	for i := 0; i < 40 && !reading; i++ {
+		k := chooseNext(sess, cards, now, "", true)
+		reading = skillByID(strings.Split(k, ":")[0]).Reading
+	}
+	if !reading {
+		t.Error("after five secure tasks the reading games come in mixed rounds too")
+	}
+	// After a miss the easy task is never a reading task.
+	for i := 0; i < 40; i++ {
+		k := chooseNext(&gameSession{lastMiss: true}, nil, now, "", false)
+		if skillByID(strings.Split(k, ":")[0]).Reading {
+			t.Fatalf("easy task after a miss: %s", k)
+		}
+	}
+}
+
+func TestSayChoices(t *testing.T) {
+	clock := gameTask{Choices: []gameChoice{{ID: "a", Label: "drei Uhr"}, {ID: "b", Label: "fünf Uhr"}}}
+	if got := sayChoices(clock); got != "Drei Uhr oder fünf Uhr?" {
+		t.Errorf("got %q", got)
+	}
+	days := gameTask{Choices: []gameChoice{{Label: "Montag"}, {Label: "Dienstag"}, {Label: "Mittwoch"}}}
+	if got := sayChoices(days); got != "Montag, Dienstag oder Mittwoch?" {
+		t.Errorf("got %q", got)
+	}
+	pics := gameTask{Choices: []gameChoice{{Label: "Hund", Emoji: "🐶"}, {Label: "Katze", Emoji: "🐱"}}}
+	if sayChoices(pics) != "" {
+		t.Error("pictures need no reading")
+	}
+	if sayChoices(gameTask{SpeakOnly: true, Choices: clock.Choices}) != "" {
+		t.Error("speak-only tasks keep their own help")
+	}
+}
+
+func TestGameNextReadsWrittenAnswersAndCues(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	h := a.routes()
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?new=1&skill=uhr", nil), c)
+	var n map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &n)
+	if s, _ := n["choicesAudio"].(string); s == "" {
+		t.Fatalf("clock answers must be read aloud: %s", rec.Body)
+	}
+	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?new=1&skill=tiere", nil), c)
+	n = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &n)
+	if _, ok := n["choicesAudio"]; ok {
+		t.Fatalf("pictures are not read: %s", rec.Body)
+	}
+	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/cues", nil), c)
+	var cues map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &cues)
+	for _, k := range []string{"tap", "notHeard", "end"} {
+		if cues[k] == "" {
+			t.Errorf("cue %s missing: %s", k, rec.Body)
+		}
+	}
+}
