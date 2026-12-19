@@ -214,28 +214,34 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string,
 		s := skills[sess.skillIdx%len(skills)]
 		sess.skillIdx++
 		level := unlockedLevel(s, cards)
+		fresh := func(l int, it string) bool {
+			k := cardKey(s.ID, l, it)
+			return !have[k] && !recent(k) && (s.ready == nil || s.ready(l, it, cards))
+		}
+		// The child's target words first, on any open level.
+		var target []string
+		for l := 1; l <= level && len(sess.targets) > 0; l++ {
+			for _, it := range s.items(l) {
+				if k := cardKey(s.ID, l, it); sess.targets[k] && fresh(l, it) {
+					target = append(target, k)
+				}
+			}
+		}
+		if len(target) > 0 {
+			return target[rand.IntN(len(target))]
+		}
 		if level > 1 && rand.IntN(10) < 3 {
 			level = 1 + rand.IntN(level-1) // sometimes new items of an easier level: variety
 		}
 		for l := level; l >= 1; l-- { // nothing new (or not ready) on this level: an easier one
-			var fresh []string
+			var news []string
 			for _, it := range s.items(l) {
-				k := cardKey(s.ID, l, it)
-				if !have[k] && !recent(k) && (s.ready == nil || s.ready(l, it, cards)) {
-					fresh = append(fresh, k)
+				if fresh(l, it) {
+					news = append(news, cardKey(s.ID, l, it))
 				}
 			}
-			if len(fresh) > 0 {
-				var target []string
-				for _, k := range fresh {
-					if sess.targets[k] {
-						target = append(target, k)
-					}
-				}
-				if len(target) > 0 {
-					fresh = target
-				}
-				return fresh[rand.IntN(len(fresh))]
+			if len(news) > 0 {
+				return news[rand.IntN(len(news))]
 			}
 		}
 	}

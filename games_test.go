@@ -685,3 +685,21 @@ func TestNamingAPIUsesTheChildsTargetWords(t *testing.T) {
 		t.Fatalf("first naming task: %s", rec.Body)
 	}
 }
+
+// Level 2 is open (three secure naming words): a target word still comes first.
+func TestTargetWordFirstAfterLevelTwoOpens(t *testing.T) {
+	now := time.Now()
+	var cards []gameCard
+	for _, w := range []string{"Apfel", "Hund", "Katze"} {
+		cards = append(cards, gameCard{Key: cardKey("benennen", 1, w), Skill: "benennen", Level: 1, Box: 3, Due: now.Add(72 * time.Hour)})
+	}
+	if l := unlockedLevel(skillByID("benennen"), cards); l != 2 {
+		t.Fatalf("level %d, want 2", l)
+	}
+	for i := 0; i < 50; i++ {
+		sess := &gameSession{targets: targetNamingKeys("Pferd")}
+		if k := chooseNext(sess, cards, now, "benennen", false); k != "benennen:1:Pferd" {
+			t.Fatalf("got %s, want the target word first", k)
+		}
+	}
+}
