@@ -72,7 +72,7 @@ function card(u) {
     ${u.yesterdayNote ? `<div class="row muted" style="margin-bottom:12px"><span>Gestern: ${esc(u.yesterdayNote)}</span><button data-act="deleteYesterday">Löschen</button></div>` : ""}
     <label class="muted">Profil (was die KI über das Kind weiß)</label>
     <textarea rows="6" name="profile" placeholder="${esc(profileHint)}">${esc(u.profile || "")}</textarea>
-    <label class="muted">Zielwörter (eins pro Zeile, z. B. von der Logopädin). Die KI benutzt sie oft und deutlich, ohne Nachsprechen zu verlangen.</label>
+    <label class="muted">Zielwörter (eins pro Zeile, z. B. von der Logopädin). Die KI benutzt sie oft und deutlich, ohne Nachsprechen zu verlangen. Im Spiel „Was ist das?“ kommen sie zuerst (wenn es ein Bild dazu gibt).</label>
     <textarea rows="4" name="targetWords" placeholder="Ball&#10;Banane&#10;Schuhe anziehen">${esc(u.targetWords || "")}</textarea>
     <div class="row" style="margin-top:8px">
       <label class="muted">Sprechtempo

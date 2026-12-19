@@ -136,6 +136,7 @@ type gameSession struct {
 	skillIdx   int
 	recent     []string        // keys of the last tasks, to avoid repeats
 	explained  map[string]bool // instructions already spoken in this round
+	targets    map[string]bool // card keys of the child's target words: introduced first
 }
 
 // chooseNext picks the next card: after a miss something the child knows well; otherwise due
@@ -225,6 +226,15 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string,
 				}
 			}
 			if len(fresh) > 0 {
+				var target []string
+				for _, k := range fresh {
+					if sess.targets[k] {
+						target = append(target, k)
+					}
+				}
+				if len(target) > 0 {
+					fresh = target
+				}
 				return fresh[rand.IntN(len(fresh))]
 			}
 		}
@@ -302,6 +312,7 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 		sess.count, sess.lastMiss, sess.missesRow, sess.recent, sess.speakCount = 0, false, 0, nil, 0
 		sess.explained = nil
 	}
+	sess.targets = targetNamingKeys(u.TargetWords)
 	only := r.URL.Query().Get("skill")
 	// No microphone: no naming tasks. Mixed rounds: at most two of them.
 	noSpeak := r.URL.Query().Get("mic") == "0" || only == "" && sess.speakCount >= 2

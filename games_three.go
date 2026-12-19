@@ -251,6 +251,23 @@ var namingNouns = append(append([]noun{}, listenNouns...),
 	noun{"Brot", "🍞", "das"}, noun{"Käse", "🧀", "der"}, noun{"Pferd", "🐴", "das"}, noun{"Kuh", "🐄", "die"},
 )
 
+// targetNamingKeys returns the naming cards of the child's target words (from the speech
+// therapist, one per line): "Schuhe anziehen" -> Schuh, "der Ball" -> Ball, "Kühe" -> Kuh.
+// Words without a picture are left out. New naming cards start with these.
+func targetNamingKeys(targetWords string) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range targetList(targetWords) {
+		for _, w := range strings.Fields(line) {
+			for _, n := range namingNouns {
+				if wordMatches(foldWord(w), foldWord(n.Word)) {
+					out[cardKey("benennen", 1, n.Word)] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
 func init() {
 	gameSkills = append(gameSkills, &gameSkill{
 		ID: "benennen", Emoji: "🗣️", Label: "Was ist das?", Levels: 2, SpeakOnly: true,
