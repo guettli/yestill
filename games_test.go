@@ -806,20 +806,16 @@ func TestReadingSkillsWaitInMixedRounds(t *testing.T) {
 	}
 }
 
-func TestSayChoices(t *testing.T) {
+func TestWordChoices(t *testing.T) {
 	clock := gameTask{Choices: []gameChoice{{ID: "a", Label: "drei Uhr"}, {ID: "b", Label: "fünf Uhr"}}}
-	if got := sayChoices(clock); got != "Drei Uhr oder fünf Uhr?" {
-		t.Errorf("got %q", got)
-	}
-	days := gameTask{Choices: []gameChoice{{Label: "Montag"}, {Label: "Dienstag"}, {Label: "Mittwoch"}}}
-	if got := sayChoices(days); got != "Montag, Dienstag oder Mittwoch?" {
-		t.Errorf("got %q", got)
+	if !wordChoices(clock) {
+		t.Error("clock answers are words")
 	}
 	pics := gameTask{Choices: []gameChoice{{Label: "Hund", Emoji: "🐶"}, {Label: "Katze", Emoji: "🐱"}}}
-	if sayChoices(pics) != "" {
+	if wordChoices(pics) {
 		t.Error("pictures need no reading")
 	}
-	if sayChoices(gameTask{SpeakOnly: true, Choices: clock.Choices}) != "" {
+	if wordChoices(gameTask{SpeakOnly: true, Choices: clock.Choices}) {
 		t.Error("speak-only tasks keep their own help")
 	}
 }
@@ -831,13 +827,21 @@ func TestGameNextReadsWrittenAnswersAndCues(t *testing.T) {
 	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?new=1&skill=uhr", nil), c)
 	var n map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &n)
-	if s, _ := n["choicesAudio"].(string); s == "" {
-		t.Fatalf("clock answers must be read aloud: %s", rec.Body)
+	task, _ := n["task"].(map[string]any)
+	audio, _ := n["choiceAudio"].(map[string]any)
+	choices, _ := task["choices"].([]any)
+	if len(choices) < 2 || len(audio) != len(choices) {
+		t.Fatalf("every clock answer must be read aloud: %s", rec.Body)
+	}
+	for _, c := range choices {
+		if s, _ := audio[c.(map[string]any)["id"].(string)].(string); s == "" {
+			t.Errorf("no audio for %v", c)
+		}
 	}
 	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?new=1&skill=tiere", nil), c)
 	n = nil
 	_ = json.Unmarshal(rec.Body.Bytes(), &n)
-	if _, ok := n["choicesAudio"]; ok {
+	if _, ok := n["choiceAudio"]; ok {
 		t.Fatalf("pictures are not read: %s", rec.Body)
 	}
 	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/cues", nil), c)

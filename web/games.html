@@ -30,7 +30,7 @@
   .gchoices.parent .gchoice .l { font-size: 1rem; font-weight: 400; }
   .gchoices.locked .gchoice, #visual.locked .count-item { pointer-events: none; }
   /* Not tappable yet (the question is still read): a bit pale, so an early tap is not a surprise. */
-  .gchoices.locked .gchoice:not(.right):not(.dim) { opacity: .7; }
+  .gchoices.waiting .gchoice:not(.hint) { opacity: .7; }
   #choices.hint, #visual.hint { animation: none; } /* only their buttons glow */
   .say { font-size: 1.4rem; padding: 12px 26px; border-radius: 20px; }
   .say.big-say { font-size: 2rem; padding: 18px 36px; background: var(--accent); color: #fff; border: none; }
@@ -98,7 +98,7 @@
 <script src="/vad.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-let ctx, current = null, promptAudio = null, questionAudio = null, helpAudio = null, choicesAudio = null, skill = "", rightCount = 0;
+let ctx, current = null, promptAudio = null, questionAudio = null, helpAudio = null, choiceAudio = null, skill = "", rightCount = 0;
 // Short sentences of the games ("Tipp drauf!" …), loaded once per page.
 let cues = {}, cuesLoading = null;
 function loadCues() {
@@ -121,17 +121,18 @@ async function play(b64) {
     const buf = await audioCtx().decodeAudioData(bytes.buffer);
     if (gen !== playGen) return; // stopped while decoding
     if (currentSource) { try { currentSource.stop(); } catch {} }
-    await new Promise((resolve) => {
+    // true: the clip played to its end (not cut by another clip or stopAudio).
+    return await new Promise((resolve) => {
       const src = ctx.createBufferSource();
       src.buffer = buf;
       src.connect(ctx.destination);
-      src.onended = resolve;
+      src.onended = () => resolve(currentSource === src && gen === playGen);
       // iOS may suspend audio (screen locked): never wait forever.
-      setTimeout(resolve, buf.duration * 1000 + 1500);
+      setTimeout(() => resolve(currentSource === src && gen === playGen), buf.duration * 1000 + 1500);
       currentSource = src;
       src.start();
     });
-  } catch (e) { console.error(e); }
+  } catch (e) { console.error(e); return false; }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // stopAudio silences whatever plays or is about to play (before the microphone opens).
@@ -248,7 +249,7 @@ async function next(fresh) {
   promptAudio = data.audio;
   questionAudio = data.questionAudio || null;
   helpAudio = data.helpAudio || null;
-  choicesAudio = data.choicesAudio || null; // written answers, read aloud
+  choiceAudio = data.choiceAudio || null; // written answers: id -> audio, read while the card glows
   dots(data.count, data.of);
   $("pick").hidden = true; $("end").hidden = true; $("play").hidden = false;
   keepAwake();
@@ -271,7 +272,7 @@ async function next(fresh) {
   $("say").hidden = !hasMic();
   const box = $("choices");
   box.innerHTML = "";
-  box.classList.add("locked"); // first listen, then choose
+  box.classList.add("locked", "waiting"); // first listen, then choose
   for (const c of current.choices) {
     const b = document.createElement("button");
     b.className = "gchoice";
@@ -301,20 +302,31 @@ async function next(fresh) {
     await sleep(300);
     if (!current || current.key !== key) return;
   }
-  if (!promptCut && !listening) await play(promptAudio); // "Sag es!" may have cut it short already
+  let whole = false;
+  if (!promptCut && !listening) whole = await play(promptAudio); // "Sag es!" may have cut it short already
   if (!current || current.key !== key) return; // a newer task took over
-  if (choicesAudio && !promptCut && !listening) {
-    await sleep(250);
-    if (!current || current.key !== key) return;
-    if (!promptCut && !listening) await play(choicesAudio);
-    if (!current || current.key !== key) return;
-  }
+  if (whole && choiceAudio) await readChoices(key); // 🔁 or "Sag es!" during the question: skip
+  if (!current || current.key !== key) return;
   promptPlaying = false;
   $("visual").classList.remove("locked");
+  box.classList.remove("waiting");
   if (!listening) box.classList.remove("locked");
   if (glowLater && !listening) { // now the pictures can be tapped: show them
     box.classList.add("hint");
     setTimeout(() => box.classList.remove("hint"), 2500);
+  }
+}
+
+// readChoices reads written answers one by one while each card glows, so a child who cannot read
+// knows which card says what. It stops when something else plays or "Sag es!" listens.
+async function readChoices(key) {
+  for (const b of $("choices").children) {
+    const audio = choiceAudio && choiceAudio[b.dataset.id];
+    if (!audio || !current || current.key !== key || listening) return;
+    b.classList.add("hint");
+    let whole;
+    try { whole = await play(audio); } finally { b.classList.remove("hint"); }
+    if (!whole) return;
   }
 }
 
@@ -371,7 +383,7 @@ async function sayAnswer() {
   const btn = $("say");
   btn.classList.add("listening");
   btn.textContent = "👂 Ich höre …";
-  let stream = null, src = null, chunks = [], said = false, recorder = null, heardNothing = false;
+  let stream = null, src = null, chunks = [], said = false, recorder = null, heardNothing = false, heardAny = false;
   try {
     audioCtx();
     try {
@@ -409,19 +421,20 @@ async function sayAnswer() {
       // Only speech above the room counts: no clip of a click goes to STT. Still talking at the
       // end after 5 s without a pause is a TV, not a child's answer.
       said = det.heard && !(performance.now() - det.quietSince < 600 && det.quietSince - det.speechStart > 5000);
+      heardAny = det.heard; // a TV is not "nothing"
     } else {
       // Audio level unavailable (e.g. iOS): record a fixed time.
       await sleep(4500);
-      said = true;
+      said = true; heardAny = true;
     }
-    heardNothing = !said && !document.hidden && !abortListening;
+    heardNothing = !heardAny && !document.hidden && !abortListening;
     if (document.hidden || abortListening) said = false; // left the page or opened feedback: discard
     abortListening = false;
     recorder.stop();
     await stopped;
   } catch (e) {
     console.error(e);
-    said = false;
+    said = false; heardNothing = false;
   } finally {
     if (src) src.disconnect();
     if (stream) stream.getTracks().forEach((t) => t.stop());
@@ -542,8 +555,8 @@ $("again").onclick = async () => {
   audioCtx();
   if (listening || !current || $("play").hidden) return;
   const key = current.key;
-  await play(promptCut ? promptAudio : questionAudio || promptAudio);
-  if (choicesAudio && current && current.key === key && !listening) await play(choicesAudio);
+  const whole = await play(promptCut ? promptAudio : questionAudio || promptAudio);
+  if (whole && choiceAudio && !promptPlaying && current && current.key === key) await readChoices(key);
 };
 $("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || explaining || resultShowing) return; explain(); };
 $("more").onclick = () => { audioCtx(); $("more").classList.remove("hint"); rightCount = 0; loadCues(); next(true); };

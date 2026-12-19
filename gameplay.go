@@ -12,8 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 )
 
 type gameCard struct {
@@ -389,28 +387,28 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	if t.Question != "" {
 		out["questionAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), t.Question).Audio
 	}
-	if s := sayChoices(t); s != "" { // written answers: read them, in the order shown
-		out["choicesAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), s).Audio
+	if wordChoices(t) { // written answers: each card is read while it glows
+		audio := map[string]string{}
+		for _, c := range t.Choices {
+			audio[c.ID] = a.gameSay(r, u, loc.voice(u.Tempo), c.Label).Audio
+		}
+		out["choiceAudio"] = audio
 	}
 	writeJSON(w, out)
 }
 
-// sayChoices reads written answers aloud for children who cannot read ("Drei Uhr oder fünf
-// Uhr?"); empty when the choices are pictures or the task is answered by speaking.
-func sayChoices(t gameTask) string {
+// wordChoices says whether a task's answers are words only (clock, weekdays, opposites): children
+// who cannot read hear each one while its card glows. Not for pictures or speak-only tasks.
+func wordChoices(t gameTask) bool {
 	if t.SpeakOnly || t.ParentConfirm || t.Count != nil || len(t.Choices) < 2 {
-		return ""
+		return false
 	}
-	var words []string
 	for _, c := range t.Choices {
 		if c.Emoji != "" || c.Scene != nil || c.Label == "" {
-			return ""
+			return false
 		}
-		words = append(words, c.Label)
 	}
-	s := strings.Join(words[:len(words)-1], ", ") + " oder " + words[len(words)-1] + "?"
-	first, size := utf8.DecodeRuneInString(s)
-	return string(unicode.ToUpper(first)) + s[size:]
+	return true
 }
 
 // gameCueTexts are short sentences the games page plays itself.
