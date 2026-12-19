@@ -133,8 +133,10 @@ cd e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
 
 Die E2E-Tests starten den Server mit `FAKE_AI=1` und nutzen einen virtuellen
-Passkey-Authenticator und Chromes Fake-Mikrofon. CI führt beides für jeden PR aus; ein Merge
-auf `main` baut das Image `ghcr.io/guettli/yestill:v<Datum>`, Renovate in gitops rollt es aus.
+Passkey-Authenticator und Chromes Fake-Mikrofon. Jeder Lauf bekommt eine frische Datenbank in
+einem neuen Verzeichnis unter `TMPDIR`; der Port ist 18081 (`E2E_PORT=…` ändert ihn). CI führt
+beides für jeden PR aus; ein Merge auf `main` baut das Image `ghcr.io/guettli/yestill:v<Datum>`,
+Renovate in gitops rollt es aus.
 
 ### Prompt prüfen (vor dem ersten echten Einsatz und nach jeder Prompt-Änderung)
 
