@@ -159,10 +159,12 @@ function card(u) {
     const name = prompt(`${u.name} und alle Daten löschen: Gespräche, Notizen, Erinnerungen, Spiele, Foto, Passkey. ` +
       `Das geht nicht rückgängig. Vorher „Herunterladen“ sichert alles.\n\nZum Bestätigen den Namen eingeben:`);
     if (name === null) return;
+    $("err").textContent = "";
     try {
       const res = await fetch(`/api/admin/users/${u.id}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
       load();
+      loadFeedback(); // the child's feedback is gone too
     } catch (e) { $("err").textContent = e.message; }
   };
   q('[data-act=usage]').onclick = () => showUsage(u, q(".usage"));

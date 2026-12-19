@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -71,16 +72,39 @@ func tableRows(db *sql.DB, query string, args ...any) ([]map[string]any, error) 
 	return out, rows.Err()
 }
 
-// deleteUser deletes a user and, by cascade, all of its data.
+// deleteUser deletes a user and, by cascade, all of its data. The id is never used again.
 func (s *store) deleteUser(id int64) error {
-	res, err := s.db.Exec(`DELETE FROM users WHERE id = ?`, id)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`DELETE FROM users WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	return nil
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO deleted_users(id) VALUES (?)`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// forgetUser drops a deleted child's in-memory state and cancels a turn still running for it.
+func (a *app) forgetUser(id int64) {
+	a.talk.mu.Lock()
+	if t := a.talk.inflight[id]; t != nil {
+		t.cancel()
+	}
+	delete(a.talk.convs, id)
+	delete(a.talk.stored, id)
+	delete(a.talk.goodbyes, id)
+	a.talk.mu.Unlock()
+	a.games.mu.Lock()
+	delete(a.games.sessions, id)
+	a.games.mu.Unlock()
 }
 
 var unsafeFileChars = regexp.MustCompile(`[^\pL\pN_-]+`)
@@ -105,7 +129,8 @@ func (a *app) adminExportUser(w http.ResponseWriter, r *http.Request, _ *user) {
 		name = strconv.FormatInt(id, 10)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="yestill-%s-%s.json"`, name, dayKey(time.Now())))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment",
+		map[string]string{"filename": fmt.Sprintf("yestill-%s-%s.json", name, dayKey(time.Now()))}))
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(data)
@@ -147,6 +172,6 @@ func (a *app) adminDeleteUser(w http.ResponseWriter, r *http.Request, _ *user) {
 		httpError(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	a.talk.forget(id)
+	a.forgetUser(id)
 	writeJSON(w, map[string]bool{"ok": true})
 }

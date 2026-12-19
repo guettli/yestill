@@ -87,7 +87,8 @@ Unter `/admin.html` pro Kind:
   Mikrofon testen, Checkliste für den ersten Einsatz.
 - **Alle Daten** eines Kindes als JSON herunterladen (Gespräche, Notizen, Erinnerungen, Spiele,
   Foto, Einstellungen; ohne Passkeys) und das Kind mit allen Daten löschen. Zum Löschen den Namen
-  eingeben; Admins lassen sich nicht löschen (erst „Admin entziehen“).
+  eingeben; Admins lassen sich nicht löschen (erst „Admin entziehen“). Feedback, das Eltern auf
+  ihrem eigenen Gerät schreiben, gehört zum Eltern-Konto und bleibt.
 
 ## Erste Einrichtung
 

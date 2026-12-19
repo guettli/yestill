@@ -42,7 +42,7 @@ func TestAdminExportsAndDeletesAChild(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("export: %d %s", rec.Code, rec.Body)
 	}
-	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, `filename="yestill-Till-`) {
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, "attachment") || !strings.Contains(cd, "yestill-Till-") {
 		t.Errorf("download name: %q", cd)
 	}
 	var exp map[string]json.RawMessage
@@ -104,5 +104,68 @@ func TestAdminExportsAndDeletesAChild(t *testing.T) {
 	}
 	if _, err := a.db.userByID(admin.ID); err != nil {
 		t.Error("the admin must stay")
+	}
+
+	// The ids of deleted children are not given out again, even the highest one.
+	if rec := do(t, h, req("DELETE", "/api/admin/users/3", `{"name":"Lea"}`), ac); rec.Code != http.StatusOK {
+		t.Fatalf("delete Lea: %d", rec.Code)
+	}
+	next, _ := newUser(t, a, "Max")
+	if next.ID != 4 {
+		t.Errorf("new user got id %d, want 4 (2 and 3 were deleted)", next.ID)
+	}
+}
+
+func TestAdminDeleteNonASCIIName(t *testing.T) {
+	a := testApp(t)
+	h := a.routes()
+	_, ac := newUser(t, a, "Papa")
+	newUser(t, a, "Jürgen")
+	rec := do(t, h, httptest.NewRequest("GET", "/api/admin/users/2/export", nil), ac)
+	if cd := rec.Header().Get("Content-Disposition"); !strings.Contains(cd, "filename*=utf-8''yestill-J%C3%BCrgen-") {
+		t.Errorf("download name: %q", cd)
+	}
+	if rec := do(t, h, httptest.NewRequest("DELETE", "/api/admin/users/2", strings.NewReader(`{"name":"Jürgen"}`)), ac); rec.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Every table with child data must be exported (and deleted by cascade): a new migration
+// must not be forgotten here.
+func TestExportCoversEveryUserTable(t *testing.T) {
+	a := testApp(t)
+	rows, err := a.db.db.Query(`SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
+		WHERE m.type = 'table' AND c.name = 'user_id' ORDER BY m.name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var tables []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		tables = append(tables, name)
+	}
+	rows.Close() // one connection only: close before the next query
+	known := map[string]bool{"credentials": true, "sessions": true}
+	for _, tbl := range exportTables {
+		known[tbl] = true
+	}
+	if len(tables) < len(known) {
+		t.Fatalf("found only %v", tables)
+	}
+	for _, name := range tables {
+		if !known[name] {
+			t.Errorf("table %s has a user_id but is not in exportTables", name)
+		}
+		var fk int
+		if err := a.db.db.QueryRow(`SELECT COUNT(*) FROM pragma_foreign_key_list(?) WHERE "table" = 'users' AND on_delete = 'CASCADE'`, name).Scan(&fk); err != nil {
+			t.Fatal(err)
+		}
+		if fk != 1 {
+			t.Errorf("table %s: user_id must reference users ON DELETE CASCADE", name)
+		}
 	}
 }
