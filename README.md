@@ -85,6 +85,10 @@ Unter `/admin.html` pro Kind:
   exportieren (zum Weitergeben an Entwickler). Pro Kind abschaltbar.
 - **Einrichtung** (`/setup.html`): Selbsttest von Stimme, Spracherkennung und KI, Stimme anhören,
   Mikrofon testen, Checkliste für den ersten Einsatz.
+- **Alle Daten** eines Kindes als JSON herunterladen (Gespräche, Notizen, Erinnerungen, Spiele,
+  Foto, Einstellungen; ohne Passkeys) und das Kind mit allen Daten löschen. Zum Löschen den Namen
+  eingeben; Admins lassen sich nicht löschen (erst „Admin entziehen“). Feedback, das Eltern auf
+  ihrem eigenen Gerät schreiben, gehört zum Eltern-Konto und bleibt.
 
 ## Erste Einrichtung
 
@@ -187,4 +191,5 @@ Gespräche, Elternnotizen, Tagesnotizen, Spielantworten, Verbrauchszahlen und er
 Es bleiben das Profil, die Erinnerungen (die Eltern sehen und löschen sie selbst), der Lernstand
 der Spiele (sonst finge das Kind nach einer langen Pause von vorn an) und offenes Feedback, aus dem
 aber entfernt wird, was das Kind gesagt hat. Für Kinderstimmen (Gesundheitsdaten nach DSGVO
-Art. 9) Datenaufbewahrung und Auftragsverarbeitung bei den Anbietern prüfen.
+Art. 9) Datenaufbewahrung und Auftragsverarbeitung bei den Anbietern prüfen. Auskunft und Löschen
+(DSGVO Art. 15, 17): im Admin-Bereich unter „Alle Daten“.

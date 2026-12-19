@@ -287,6 +287,26 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#anon")).toBeVisible();
   await kid.click("#login");
   await expect(kid).toHaveURL(/talk\.html/);
+
+  // The parents download all data of the child, then delete the child (the name confirms it).
+  await admin.goto("/admin.html");
+  const tillData = admin.locator("#users .card", { hasText: "Till" });
+  const [download] = await Promise.all([admin.waitForEvent("download"), tillData.locator("text=Herunterladen (JSON)").click()]);
+  expect(download.suggestedFilename()).toMatch(/^yestill-Till-.*\.json$/);
+  const exported = JSON.parse(require("fs").readFileSync(await download.path(), "utf8"));
+  expect(exported.user.name).toBe("Till");
+  expect(exported.transcript.map((l) => l.text)).toContain("Ich hab einen Dall.");
+  await expect(admin.locator("#users .card", { hasText: "Papa" }).locator("[data-act=deleteUser]")).toHaveCount(0); // admins: no delete
+  admin.once("dialog", (d) => d.accept("Tim")); // wrong name: nothing happens
+  await tillData.locator("[data-act=deleteUser]").click();
+  await expect(admin.locator("#err")).toContainText("Name stimmt nicht");
+  admin.once("dialog", (d) => d.accept("Till"));
+  await tillData.locator("[data-act=deleteUser]").click();
+  await expect(admin.locator("#users .card", { hasText: "Till" })).toHaveCount(0);
+  await expect(admin.locator("#feedback")).not.toContainText("Die Antwort war zu lang.");
+  await expect(admin.locator("#err")).toBeEmpty();
+  await kid.goto("/talk.html");
+  await expect(kid).not.toHaveURL(/talk\.html/);
 });
 
 // fakeMic replaces the microphone with generated input while window.__clip is set: Chrome's own

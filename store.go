@@ -133,6 +133,8 @@ var migrations = []string{
 		data    BLOB NOT NULL,
 		PRIMARY KEY (user_id, day)
 	);`,
+	// Ids of deleted users are never given out again (in-memory state may still use them).
+	`CREATE TABLE deleted_users (id INTEGER PRIMARY KEY);`,
 }
 
 func migrate(db *sql.DB) error {
@@ -229,7 +231,8 @@ func (s *store) createUser(u *user, cred *webauthn.Credential) error {
 	u.Approved = count == 0
 	u.CreatedAt = time.Now().UTC()
 
-	res, err := tx.Exec(`INSERT INTO users(handle, name, approved, is_admin, created_at) VALUES (?, ?, ?, ?, ?)`,
+	res, err := tx.Exec(`INSERT INTO users(id, handle, name, approved, is_admin, created_at)
+		VALUES (MAX(COALESCE((SELECT MAX(id) FROM users), 0), COALESCE((SELECT MAX(id) FROM deleted_users), 0)) + 1, ?, ?, ?, ?, ?)`,
 		u.Handle, u.Name, u.Approved, u.IsAdmin, u.CreatedAt.Format(time.RFC3339))
 	if err != nil {
 		return err

@@ -213,6 +213,8 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/users", a.requireAdmin(a.adminUsers))
 	mux.HandleFunc("POST /api/admin/users/{id}", a.requireAdmin(a.adminUpdateUser))
 	mux.HandleFunc("GET /api/admin/users/{id}/transcript", a.requireAdmin(a.adminTranscript))
+	mux.HandleFunc("GET /api/admin/users/{id}/export", a.requireAdmin(a.adminExportUser))
+	mux.HandleFunc("DELETE /api/admin/users/{id}", a.requireAdmin(a.adminDeleteUser))
 	mux.HandleFunc("GET /api/admin/users/{id}/memories", a.requireAdmin(a.adminMemories))
 	mux.HandleFunc("GET /api/admin/users/{id}/report", a.requireAdmin(a.adminReport))
 	mux.HandleFunc("GET /api/admin/users/{id}/usage", a.requireAdmin(a.adminUsage))
