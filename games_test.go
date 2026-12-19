@@ -629,3 +629,77 @@ func TestInstructionSpokenOncePerRound(t *testing.T) {
 		t.Fatal("a new round explains again")
 	}
 }
+
+func TestTargetNamingKeys(t *testing.T) {
+	got := targetNamingKeys("Schuhe anziehen\nder Ball\n  Kühe \nBagger\n\n")
+	want := map[string]bool{"benennen:1:Schuh": true, "benennen:1:Ball": true, "benennen:1:Kuh": true}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for k := range want {
+		if !got[k] {
+			t.Errorf("missing %s in %v", k, got)
+		}
+	}
+	if len(targetNamingKeys("")) != 0 {
+		t.Error("no target words: no keys")
+	}
+}
+
+// New naming cards start with the child's target words; without them every word can come.
+func TestNamingStartsWithTargetWords(t *testing.T) {
+	now := time.Now()
+	for i := 0; i < 30; i++ {
+		sess := &gameSession{targets: targetNamingKeys("Ball")}
+		if k := chooseNext(sess, nil, now, "benennen", false); k != "benennen:1:Ball" {
+			t.Fatalf("got %s, want the target word first", k)
+		}
+	}
+	// A target word already seen: the other new words come as before.
+	cards := []gameCard{{Key: "benennen:1:Ball", Skill: "benennen", Level: 1, Box: 2, Due: now.Add(time.Hour)}}
+	sess := &gameSession{targets: targetNamingKeys("Ball")}
+	if k := chooseNext(sess, cards, now, "benennen", false); k == "benennen:1:Ball" || !strings.HasPrefix(k, "benennen:1:") {
+		t.Fatalf("got %s", k)
+	}
+	seen := map[string]bool{}
+	for i := 0; i < 200; i++ {
+		seen[chooseNext(&gameSession{}, nil, now, "benennen", false)] = true
+	}
+	if len(seen) < 5 {
+		t.Errorf("without target words the new words vary: %v", seen)
+	}
+}
+
+func TestNamingAPIUsesTheChildsTargetWords(t *testing.T) {
+	a := testApp(t)
+	u, c := newUser(t, a, "kid")
+	words := "Pferd reiten"
+	if err := a.db.updateUser(u.ID, userUpdate{TargetWords: &words}); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(t, a.routes(), httptest.NewRequest(http.MethodGet, "/api/game/next?skill=benennen", nil), c)
+	var n map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &n)
+	task, _ := n["task"].(map[string]any)
+	if task == nil || task["key"] != "benennen:1:Pferd" {
+		t.Fatalf("first naming task: %s", rec.Body)
+	}
+}
+
+// Level 2 is open (three secure naming words): a target word still comes first.
+func TestTargetWordFirstAfterLevelTwoOpens(t *testing.T) {
+	now := time.Now()
+	var cards []gameCard
+	for _, w := range []string{"Apfel", "Hund", "Katze"} {
+		cards = append(cards, gameCard{Key: cardKey("benennen", 1, w), Skill: "benennen", Level: 1, Box: 3, Due: now.Add(72 * time.Hour)})
+	}
+	if l := unlockedLevel(skillByID("benennen"), cards); l != 2 {
+		t.Fatalf("level %d, want 2", l)
+	}
+	for i := 0; i < 50; i++ {
+		sess := &gameSession{targets: targetNamingKeys("Pferd")}
+		if k := chooseNext(sess, cards, now, "benennen", false); k != "benennen:1:Pferd" {
+			t.Fatalf("got %s, want the target word first", k)
+		}
+	}
+}

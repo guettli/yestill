@@ -68,7 +68,8 @@ Unter `/admin.html` pro Kind:
   das Kind meint, und füllt die Karte ☀️ Heute.
 - **Profil:** Familie, Haustiere, Lieblingsthemen. Macht die Antworten persönlich.
 - **Zielwörter** (z. B. von der Logopädin): Die KI benutzt sie, wenn sie passen, ohne
-  Nachsprechen zu verlangen.
+  Nachsprechen zu verlangen. Im Spiel „Was ist das?“ kommen sie unter den neuen Bildern zuerst
+  dran, wenn es ein Bild dazu gibt („Schuhe anziehen“ → Schuh).
 - **Sprechtempo** der Stimme, **Pause** bis Ende der Aufnahme, **Wartezeit** bis zum ersten Wort.
 - **Erinnerungen** an frühere Gespräche an/aus. Etwa 10 Minuten nach einem Gespräch entsteht eine
   **Notiz für die Eltern** (worüber gesprochen wurde, Idee für die nächsten Tage, Wörter aus dem
