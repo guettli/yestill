@@ -40,16 +40,21 @@ type dayReport struct {
 	// "👍 Gesagt" are not in here.
 	GameSpoken int      `json:"gameSpoken"`
 	GameHeard  []string `json:"gameHeard"` // up to 8 examples: answer and what was heard
+	// Target words in "Was ist das?": said and recognised (right, without help), or not said that
+	// day (only tapped, solved with help, or a wrong answer).
+	GameTargetSaid    []string `json:"gameTargetSaid"`
+	GameTargetNotSaid []string `json:"gameTargetNotSaid"`
 }
 
 type gameLogLine struct {
 	ts      time.Time
+	key     string
 	choice  string
 	correct bool
 }
 
 func (s *store) gameLogSince(userID int64, since time.Time) ([]gameLogLine, error) {
-	rows, err := s.db.Query(`SELECT ts, choice, correct FROM game_log WHERE user_id = ? AND ts >= ? ORDER BY id`,
+	rows, err := s.db.Query(`SELECT ts, key, choice, correct FROM game_log WHERE user_id = ? AND ts >= ? ORDER BY id`,
 		userID, since.UTC().Format(time.RFC3339))
 	if err != nil {
 		return nil, err
@@ -59,7 +64,7 @@ func (s *store) gameLogSince(userID int64, since time.Time) ([]gameLogLine, erro
 	for rows.Next() {
 		var l gameLogLine
 		var ts string
-		if err := rows.Scan(&ts, &l.choice, &l.correct); err != nil {
+		if err := rows.Scan(&ts, &l.key, &l.choice, &l.correct); err != nil {
 			return nil, err
 		}
 		l.ts, _ = time.Parse(time.RFC3339, ts)
@@ -133,11 +138,13 @@ func (s *store) summariesSince(userID int64, since time.Time) ([]summaryRow, err
 // days without practice.
 func buildReport(lines []reportLine, games []gameLogLine, sums []summaryRow, notes map[string]string, targetWords string, first, last time.Time) []dayReport {
 	targets := targetList(targetWords)
+	targetKeys := targetNamingKeys(targetWords)
 	byDay := map[string]*dayReport{}
 	for d := noonDaysAgo(last, 0); !d.Before(noonDaysAgo(first, 0)); d = d.AddDate(0, 0, -1) {
 		k := dayKey(d)
 		byDay[k] = &dayReport{Day: k, ParentNote: notes[k], Longest: []string{}, Spontaneous: []string{},
-			Repeated: []string{}, Unclears: []string{}, AISummaries: []string{}, WordsFromChat: []string{}, GameHeard: []string{}}
+			Repeated: []string{}, Unclears: []string{}, AISummaries: []string{}, WordsFromChat: []string{}, GameHeard: []string{},
+			GameTargetSaid: []string{}, GameTargetNotSaid: []string{}}
 	}
 	words := map[string][]int{}
 	lat := map[string][]float64{}
@@ -199,6 +206,17 @@ func buildReport(lines []reportLine, games []gameLogLine, sums []summaryRow, not
 		if g.correct && !helped {
 			d.GameRight++
 		}
+		if targetKeys[g.key] {
+			word := g.key[strings.LastIndex(g.key, ":")+1:]
+			switch {
+			case spoken && g.correct && !helped:
+				if !contains(d.GameTargetSaid, word) {
+					d.GameTargetSaid = append(d.GameTargetSaid, word)
+				}
+			case !contains(d.GameTargetNotSaid, word):
+				d.GameTargetNotSaid = append(d.GameTargetNotSaid, word)
+			}
+		}
 		if !spoken {
 			continue
 		}
@@ -226,6 +244,13 @@ func buildReport(lines []reportLine, games []gameLogLine, sums []summaryRow, not
 	}
 	out := []dayReport{}
 	for k, d := range byDay {
+		var notSaid []string // said at least once that day: not in both lists
+		for _, w := range d.GameTargetNotSaid {
+			if !contains(d.GameTargetSaid, w) {
+				notSaid = append(notSaid, w)
+			}
+		}
+		d.GameTargetNotSaid = append([]string{}, notSaid...)
 		d.MedianN = len(words[k])
 		d.MedianWords = median(words[k])
 		d.LatencyP50 = percentile(lat[k], 50)
@@ -397,7 +422,7 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 	_ = cw.Write([]string{"Tag", "Gesagt", "Verstanden", "Getippt", "Typische Länge (Wörter)", "Anzahl dafür",
 		"Zielwörter spontan", "Zielwörter nachgesprochen", "Längste Äußerungen (wie erkannt)", "Nicht verstanden",
 		"Notiz der Eltern", "Zusammenfassung der KI", "Spiele: Antworten", "Spiele: richtig ohne Hilfe", "Spiele: richtig gesagt",
-		"Spiele: Beispiele (wie erkannt)"})
+		"Spiele: Beispiele (wie erkannt)", "Was ist das?: Zielwörter gesagt", "Was ist das?: Zielwörter noch nicht gesagt (getippt, mit Hilfe oder falsch)"})
 	for _, d := range rep {
 		_ = cw.Write([]string{d.Day, strconv.Itoa(d.Said), strconv.Itoa(d.Understood), strconv.Itoa(d.Tapped),
 			strings.Replace(strconv.FormatFloat(d.MedianWords, 'f', 1, 64), ".", ",", 1), strconv.Itoa(d.MedianN),
@@ -405,7 +430,8 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 			csvSafe(strings.Join(d.Longest, " | ")), csvSafe(strings.Join(d.Unclears, " | ")),
 			csvSafe(d.ParentNote), csvSafe(strings.Join(d.AISummaries, " | ")),
 			strconv.Itoa(d.GameAnswers), strconv.Itoa(d.GameRight), strconv.Itoa(d.GameSpoken),
-			csvSafe(strings.Join(d.GameHeard, " | "))})
+			csvSafe(strings.Join(d.GameHeard, " | ")),
+			csvSafe(strings.Join(d.GameTargetSaid, ", ")), csvSafe(strings.Join(d.GameTargetNotSaid, ", "))})
 	}
 	cw.Flush()
 }
