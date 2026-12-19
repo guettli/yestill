@@ -19,16 +19,17 @@ func TestReportTargetWordsInNamingGame(t *testing.T) {
 		g("benennen:1:Hund", "🎤 Hund („Hund“)", true), // said, but not a target word
 		g("hoeren:1:Ball", "Ball", true),              // another game
 		g("benennen:1:Ball", "🎤 Ball („Ball“)", true), // twice: listed once
+		g("benennen:1:Ball", "Ball", true),            // also tapped once: still only "said"
 	}
 	rep := buildReport(nil, games, nil, nil, "Ball\nSchuhe anziehen\nKühe", now, now)
 	if len(rep) != 1 {
 		t.Fatalf("days: %d", len(rep))
 	}
 	d := rep[0]
-	if strings.Join(d.GameTargetSaid, ",") != "Ball" || strings.Join(d.GameTargetTapped, ",") != "Schuh,Kuh" {
-		t.Fatalf("said %v, tapped %v", d.GameTargetSaid, d.GameTargetTapped)
+	if strings.Join(d.GameTargetSaid, ",") != "Ball" || strings.Join(d.GameTargetNotSaid, ",") != "Schuh,Kuh" {
+		t.Fatalf("said %v, not said %v", d.GameTargetSaid, d.GameTargetNotSaid)
 	}
-	if empty := buildReport(nil, nil, nil, nil, "", now, now)[0]; empty.GameTargetSaid == nil || empty.GameTargetTapped == nil {
+	if empty := buildReport(nil, nil, nil, nil, "", now, now)[0]; empty.GameTargetSaid == nil || empty.GameTargetNotSaid == nil {
 		t.Error("empty lists must be [] in JSON, not null")
 	}
 }

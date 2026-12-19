@@ -40,9 +40,10 @@ type dayReport struct {
 	// "👍 Gesagt" are not in here.
 	GameSpoken int      `json:"gameSpoken"`
 	GameHeard  []string `json:"gameHeard"` // up to 8 examples: answer and what was heard
-	// Target words in "Was ist das?": said and recognised, or only tapped / with help / missed.
-	GameTargetSaid   []string `json:"gameTargetSaid"`
-	GameTargetTapped []string `json:"gameTargetTapped"`
+	// Target words in "Was ist das?": said and recognised (right, without help), or not said that
+	// day (only tapped, solved with help, or a wrong answer).
+	GameTargetSaid    []string `json:"gameTargetSaid"`
+	GameTargetNotSaid []string `json:"gameTargetNotSaid"`
 }
 
 type gameLogLine struct {
@@ -143,7 +144,7 @@ func buildReport(lines []reportLine, games []gameLogLine, sums []summaryRow, not
 		k := dayKey(d)
 		byDay[k] = &dayReport{Day: k, ParentNote: notes[k], Longest: []string{}, Spontaneous: []string{},
 			Repeated: []string{}, Unclears: []string{}, AISummaries: []string{}, WordsFromChat: []string{}, GameHeard: []string{},
-			GameTargetSaid: []string{}, GameTargetTapped: []string{}}
+			GameTargetSaid: []string{}, GameTargetNotSaid: []string{}}
 	}
 	words := map[string][]int{}
 	lat := map[string][]float64{}
@@ -212,8 +213,8 @@ func buildReport(lines []reportLine, games []gameLogLine, sums []summaryRow, not
 				if !contains(d.GameTargetSaid, word) {
 					d.GameTargetSaid = append(d.GameTargetSaid, word)
 				}
-			case !contains(d.GameTargetTapped, word):
-				d.GameTargetTapped = append(d.GameTargetTapped, word)
+			case !contains(d.GameTargetNotSaid, word):
+				d.GameTargetNotSaid = append(d.GameTargetNotSaid, word)
 			}
 		}
 		if !spoken {
@@ -243,6 +244,13 @@ func buildReport(lines []reportLine, games []gameLogLine, sums []summaryRow, not
 	}
 	out := []dayReport{}
 	for k, d := range byDay {
+		var notSaid []string // said at least once that day: not in both lists
+		for _, w := range d.GameTargetNotSaid {
+			if !contains(d.GameTargetSaid, w) {
+				notSaid = append(notSaid, w)
+			}
+		}
+		d.GameTargetNotSaid = append([]string{}, notSaid...)
 		d.MedianN = len(words[k])
 		d.MedianWords = median(words[k])
 		d.LatencyP50 = percentile(lat[k], 50)
@@ -414,7 +422,7 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 	_ = cw.Write([]string{"Tag", "Gesagt", "Verstanden", "Getippt", "Typische Länge (Wörter)", "Anzahl dafür",
 		"Zielwörter spontan", "Zielwörter nachgesprochen", "Längste Äußerungen (wie erkannt)", "Nicht verstanden",
 		"Notiz der Eltern", "Zusammenfassung der KI", "Spiele: Antworten", "Spiele: richtig ohne Hilfe", "Spiele: richtig gesagt",
-		"Spiele: Beispiele (wie erkannt)", "Zielwörter im Spiel gesagt", "Zielwörter im Spiel getippt oder mit Hilfe"})
+		"Spiele: Beispiele (wie erkannt)", "Was ist das?: Zielwörter gesagt", "Was ist das?: Zielwörter noch nicht gesagt (getippt, mit Hilfe oder falsch)"})
 	for _, d := range rep {
 		_ = cw.Write([]string{d.Day, strconv.Itoa(d.Said), strconv.Itoa(d.Understood), strconv.Itoa(d.Tapped),
 			strings.Replace(strconv.FormatFloat(d.MedianWords, 'f', 1, 64), ".", ",", 1), strconv.Itoa(d.MedianN),
@@ -423,7 +431,7 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 			csvSafe(d.ParentNote), csvSafe(strings.Join(d.AISummaries, " | ")),
 			strconv.Itoa(d.GameAnswers), strconv.Itoa(d.GameRight), strconv.Itoa(d.GameSpoken),
 			csvSafe(strings.Join(d.GameHeard, " | ")),
-			csvSafe(strings.Join(d.GameTargetSaid, ", ")), csvSafe(strings.Join(d.GameTargetTapped, ", "))})
+			csvSafe(strings.Join(d.GameTargetSaid, ", ")), csvSafe(strings.Join(d.GameTargetNotSaid, ", "))})
 	}
 	cw.Flush()
 }
