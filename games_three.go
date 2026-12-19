@@ -249,6 +249,13 @@ var namingNouns = append(append([]noun{}, listenNouns...),
 	noun{"Löffel", "🥄", "der"}, noun{"Bett", "🛏️", "das"}, noun{"Zug", "🚆", "der"}, noun{"Fahrrad", "🚲", "das"},
 	noun{"Jacke", "🧥", "die"}, noun{"Hose", "👖", "die"}, noun{"Sonne", "☀️", "die"}, noun{"Mond", "🌙", "der"},
 	noun{"Brot", "🍞", "das"}, noun{"Käse", "🧀", "der"}, noun{"Pferd", "🐴", "das"}, noun{"Kuh", "🐄", "die"},
+	// Everyday words that speech therapists often practise (append only: card keys use the word).
+	noun{"Zahnbürste", "🪥", "die"}, noun{"Tasse", "☕", "die"}, noun{"Glas", "🥛", "das"}, noun{"Tasche", "👜", "die"},
+	noun{"Brille", "👓", "die"}, noun{"Stuhl", "🪑", "der"}, noun{"Schlüssel", "🔑", "der"}, noun{"Handy", "📱", "das"},
+	noun{"Teddy", "🧸", "der"}, noun{"Erdbeere", "🍓", "die"}, noun{"Karotte", "🥕", "die"}, noun{"Maus", "🐭", "die"},
+	noun{"Schwein", "🐷", "das"}, noun{"Hase", "🐰", "der"}, noun{"Flugzeug", "✈️", "das"}, noun{"Boot", "⛵", "das"},
+	noun{"Regenschirm", "☂️", "der"}, noun{"Nase", "👃", "die"}, noun{"Ohr", "👂", "das"}, noun{"Hand", "✋", "die"},
+	noun{"Fuß", "🦶", "der"},
 )
 
 // targetNamingKeys returns the naming cards of the child's target words (from the speech
@@ -294,7 +301,7 @@ func init() {
 						n = x
 					}
 				}
-				other := nounIn(namingNouns, pickOthers(pool, n.Word, 1)[0])
+				other := nounIn(namingNouns, pickOthers(pool, n.Word, 1, soundAlikes(n.Word, pool)...)[0])
 				cs := []gameChoice{{ID: n.Word, Label: n.Word, Alt: namingAlts[n.Word]}, {ID: other.Word, Label: other.Word, Alt: namingAlts[other.Word]}}
 				help := "Ist das " + n.indefinite() + " oder " + other.indefinite() + "?"
 				if rand.IntN(2) == 0 {
@@ -320,11 +327,56 @@ func init() {
 	})
 }
 
+// soundAlikes returns the words of pool that sound almost like w (Brot/Boot, Tasse/Tasche,
+// Hase/Hose): offered together in the help, a misheard right answer would count as the other one.
+func soundAlikes(w string, pool []string) []string {
+	norm := func(x string) string { return strings.ReplaceAll(foldWord(x), "sch", "s") }
+	a := norm(w)
+	var out []string
+	for _, p := range pool {
+		if p != w && editDistanceAtMost1(a, norm(p)) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// editDistanceAtMost1 says whether a and b differ by at most one letter changed, added or removed.
+func editDistanceAtMost1(a, b string) bool {
+	x, y := []rune(a), []rune(b)
+	if len(x) > len(y) {
+		x, y = y, x
+	}
+	if len(y)-len(x) > 1 {
+		return false
+	}
+	i, j, diff := 0, 0, 0
+	for i < len(x) && j < len(y) {
+		if x[i] == y[j] {
+			i++
+			j++
+			continue
+		}
+		diff++
+		if diff > 1 {
+			return false
+		}
+		if len(x) == len(y) {
+			i++
+		}
+		j++
+	}
+	return diff+(len(y)-j)+(len(x)-i) <= 1
+}
+
 // Other words a child may say for a picture.
 var namingAlts = map[string][]string{
 	"Hund": {"Wauwau"}, "Jacke": {"Mantel"}, "Pferd": {"Pony"}, "Kuchen": {"Torte"},
 	"Zug": {"Eisenbahn", "Lok"}, "Fahrrad": {"Rad"}, "Blume": {"Blüte"}, "Ente": {"Vogel"},
 	"Katze": {"Miezi", "Mieze"}, "Auto": {"Brumm"}, "Ball": {"Fußball"},
+	"Tasse": {"Kaffee", "Tee", "Becher"}, "Glas": {"Milch"}, "Tasche": {"Handtasche"}, "Handy": {"Telefon"},
+	"Teddy": {"Teddybär"}, "Karotte": {"Möhre", "Mohrrübe", "Möhrchen"}, "Hase": {"Kaninchen"},
+	"Flugzeug": {"Flieger"}, "Boot": {"Schiff", "Segelboot"}, "Regenschirm": {"Schirm"},
 }
 
 var soundAlts = map[string][]string{"Roar": {"Roaar", "Brüll", "Grr"}, "Kikeriki": {"Kickeriki"}, "Miau": {"Mau"}}
