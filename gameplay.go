@@ -358,7 +358,9 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	if box <= 1 {
 		t.Choices = fewerChoices(t.Choices, t.answer, max(2, t.minChoices)) // new or missed tasks: easier with fewer pictures
 	}
-	t.Choices = shuffled(t.Choices)
+	if t.help == "" { // the spoken help names the buttons in their order: keep it
+		t.Choices = shuffled(t.Choices)
+	}
 	sess.current = &t
 	if t.SpeakOnly {
 		sess.speakCount++
@@ -411,11 +413,15 @@ func wordChoices(t gameTask) bool {
 	return true
 }
 
+// mixedLabel is the picker's button for a mixed round (skill "").
+const mixedLabel = "Alles gemischt"
+
 // gameCueTexts are short sentences the games page plays itself.
 var gameCueTexts = map[string]string{
 	"tap":      "Tipp drauf!",                                 // after a miss: tap the right answer
 	"notHeard": "Ich habe nichts gehört. Versuch es nochmal!", // "Sag es!" heard nothing
 	"end":      "Toll gemacht! Die Runde ist fertig.",
+	"pick":     "Was möchtest du spielen?",
 }
 
 func (a *app) gameCues(w http.ResponseWriter, r *http.Request, u *user) {
@@ -423,6 +429,11 @@ func (a *app) gameCues(w http.ResponseWriter, r *http.Request, u *user) {
 	out := map[string]string{}
 	for k, text := range gameCueTexts {
 		out[k] = a.gameSay(r, u, voice, text).Audio
+	}
+	// The games on the picker, read one by one while each glows ("skill:" + id).
+	out["skill:"] = a.gameSay(r, u, voice, mixedLabel).Audio
+	for _, s := range gameSkills {
+		out["skill:"+s.ID] = a.gameSay(r, u, voice, s.Label).Audio
 	}
 	writeJSON(w, out)
 }

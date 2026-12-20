@@ -303,10 +303,10 @@ func init() {
 				}
 				other := nounIn(namingNouns, pickOthers(pool, n.Word, 1, soundAlikes(n.Word, pool)...)[0])
 				cs := []gameChoice{{ID: n.Word, Label: n.Word, Alt: namingAlts[n.Word]}, {ID: other.Word, Label: other.Word, Alt: namingAlts[other.Word]}}
-				help := "Ist das " + n.indefinite() + " oder " + other.indefinite() + "?"
-				if rand.IntN(2) == 0 {
-					help = "Ist das " + other.indefinite() + " oder " + n.indefinite() + "?"
+				if rand.IntN(2) == 0 { // the help says the words in the order of the buttons
+					cs[0], cs[1] = cs[1], cs[0]
 				}
+				help := "Ist das " + nounIn(namingNouns, cs[0].ID).indefinite() + " oder " + nounIn(namingNouns, cs[1].ID).indefinite() + "?"
 				return gameTask{Prompt: "Was ist das?", Big: n.Emoji, SpeakOnly: true, Choices: cs, answer: n.Word,
 					said: "Das ist " + n.indefinite() + ".", help: help}
 			}
@@ -320,9 +320,12 @@ func init() {
 			}
 			other := pickOthers(pool, an.Sound, 1)[0]
 			cs := []gameChoice{{ID: an.Sound, Label: an.Sound, Alt: soundAlts[an.Sound]}, {ID: other, Label: other, Alt: soundAlts[other]}}
+			if rand.IntN(2) == 0 {
+				cs[0], cs[1] = cs[1], cs[0]
+			}
 			subject := strings.ToUpper(an.Article[:1]) + an.Article[1:] + " " + an.Animal
 			return gameTask{Prompt: "Was sagt " + an.Article + " " + an.Animal + "?", Big: an.Emoji, SpeakOnly: true,
-				Choices: cs, answer: an.Sound, said: subject + " sagt " + an.Sound + ".", help: an.Sound + " oder " + other + "?"}
+				Choices: cs, answer: an.Sound, said: subject + " sagt " + an.Sound + ".", help: cs[0].ID + " oder " + cs[1].ID + "?"}
 		},
 	})
 }
