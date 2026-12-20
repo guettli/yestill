@@ -731,8 +731,11 @@ func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
 	}
 	found := ""
 	for _, c := range choices {
-		names := spokenForms(c)
-		for _, n := range names {
+		// "halb drei" or "Viertel nach drei" is not "drei Uhr" (only the hour would match).
+		if strings.HasSuffix(c.Label, " Uhr") && (saysWord(heard, "halb") || saysWord(heard, "viertel")) {
+			continue
+		}
+		for _, n := range spokenForms(c) {
 			if n != "" && saysWord(heard, n) {
 				if found != "" && found != c.ID {
 					return "", false // several choices named: not clear
@@ -755,6 +758,9 @@ func spokenForms(c gameChoice) []string {
 	}
 	if strings.HasSuffix(c.Label, " Uhr") && c.Label != "ein Uhr" {
 		forms = append(forms, strings.TrimSuffix(c.Label, " Uhr"))
+	}
+	if c.Label == "ein Uhr" { // "eins" alone (not "halb eins": see matchSpokenChoice)
+		forms = append(forms, "eins")
 	}
 	words := strings.Fields(c.Label)
 	for i, w := range words {
