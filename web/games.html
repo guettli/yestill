@@ -586,7 +586,7 @@ $("readPick").onclick = async () => {
   try {
     if (!pickerCues) pickerCues = await api("/api/game/picker-cues").catch(() => null);
     if (!pickerCues || gen !== playGen || $("pick").hidden) return; // stopped, or a game was chosen
-    if (!(await play(pickerCues.pick))) return;
+    if (pickerCues.pick && !(await play(pickerCues.pick))) return; // without the question: just the names
     for (const b of $("skills").children) {
       if ($("pick").hidden) return; // a game was chosen
       const audio = pickerCues["skill:" + b.dataset.skill];
