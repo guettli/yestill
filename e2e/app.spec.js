@@ -199,10 +199,27 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await fakeMic(kid);
   await kid.goto("/games.html");
   await kid.evaluate(() => { window.__clip = { seconds: 4, parts: [["speech", 0, 1, 0.35]] }; }); // until the next page load
+  // 🔊 reads the question and every game's name while its button glows.
+  await expect(kid.locator(".topic").first()).toBeVisible();
+  await kid.evaluate(() => {
+    window.__glowed = new Set();
+    new MutationObserver((ms) => ms.forEach((m) => m.target.classList.contains("hint") && window.__glowed.add(m.target.dataset.skill)))
+      .observe(document.getElementById("skills"), { subtree: true, attributes: true, attributeFilter: ["class"] });
+  });
+  await kid.click("#readPick");
+  await expect(async () => {
+    expect(await kid.evaluate(() => window.__glowed.size)).toBe(await kid.locator(".topic").count());
+  }).toPass({ timeout: 15_000 });
+  // Loading the task fails: a button to try again, not only red text.
+  await kid.route("**/api/game/next**", (r) => r.fulfill({ status: 503, body: "Server nicht erreichbar" }));
   await kid.locator(".topic", { hasText: "Uhr" }).click();
+  await expect(kid.locator("#retry")).toBeVisible();
+  await kid.unroute("**/api/game/next**");
+  await kid.click("#retry");
   await expect(kid.locator("svg.clock")).toBeVisible();
+  await expect(kid.locator("#retry")).toBeHidden();
   // Every game says what to do, the first time it comes up: written, spoken, ❓ repeats it.
-  await expect(kid.locator("#howto")).toHaveText("Schau auf die Uhr. Dann tipp auf die richtige Antwort.");
+  await expect(kid.locator("#howto")).toHaveText("Schau auf die Uhr. Dann tipp auf die richtige Antwort. Oder tipp auf 🎤 und sag es.");
   await expect(kid.locator("#explain")).toBeVisible();
   // Saying something that is not one of the answers: a gentle hint, the pictures stay.
   await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });

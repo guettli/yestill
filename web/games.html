@@ -67,9 +67,9 @@
   </div>
 
   <section id="pick" class="games">
-    <div class="prompt">Was möchtest du spielen?</div>
+    <div class="prompt">Was möchtest du spielen? <button id="readPick" class="hint" aria-label="Vorlesen">🔊</button></div>
     <div class="skills" id="skills"></div>
-    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). Am Anfang am besten zusammen spielen, zum Beispiel mit 👂 Zuhören. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen.</p>
+    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). 🔊 liest die Spiele vor. Am Anfang am besten zusammen spielen, zum Beispiel mit 👂 Zuhören. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen.</p>
   </section>
 
   <section id="play" class="games" hidden>
@@ -92,6 +92,7 @@
     </div>
   </section>
   <p id="err" class="error"></p>
+  <button id="retry" class="say" hidden>🔄 Nochmal versuchen</button>
 </main>
 <script src="/common.js"></script>
 <script src="/feedback.js"></script>
@@ -242,7 +243,17 @@ function dots(count, of) {
 
 async function next(fresh) {
   let data;
-  try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}${hasMic() ? "" : "mic=0&"}skill=${encodeURIComponent(skill)}`); } catch (e) { $("err").textContent = e.message; return; }
+  $("err").textContent = ""; $("retry").hidden = true; $("again").hidden = false;
+  try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}${hasMic() ? "" : "mic=0&"}skill=${encodeURIComponent(skill)}`); } catch (e) {
+    // No network or a restarted server: never leave the child with only red text.
+    $("err").textContent = e.message;
+    $("choices").classList.add("locked");
+    $("again").hidden = true; $("explain").hidden = true; $("help").hidden = true; // only one thing to tap: 🔄
+    $("retry").hidden = false;
+    $("retry").classList.add("hint");
+    $("retry").onclick = () => { audioCtx(); next(fresh); };
+    return;
+  }
   if (data.done) { finish(); return; }
   current = data.task;
   current.howto = data.howto || "";
@@ -564,6 +575,30 @@ $("again").onclick = async () => {
 $("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || explaining || resultShowing) return; stopAudio(); explain(); };
 $("more").onclick = () => { audioCtx(); $("more").classList.remove("hint"); rightCount = 0; loadCues(); next(true); };
 
+// 🔊 on the picker: the question, then each game's name while its button glows.
+let reading = false, pickerCues = null;
+$("readPick").onclick = async () => {
+  audioCtx();
+  $("readPick").classList.remove("hint");
+  if (reading) { stopAudio(); return; } // a second tap stops it, also while loading
+  reading = true;
+  const gen = playGen;
+  try {
+    if (!pickerCues) pickerCues = await api("/api/game/picker-cues").catch(() => null);
+    if (!pickerCues || gen !== playGen || $("pick").hidden) return; // stopped, or a game was chosen
+    if (pickerCues.pick && !(await play(pickerCues.pick))) return; // without the question: just the names
+    for (const b of $("skills").children) {
+      if ($("pick").hidden) return; // a game was chosen
+      const audio = pickerCues["skill:" + b.dataset.skill];
+      if (!audio) continue; // its voice failed: go on with the next game
+      b.classList.add("hint");
+      let whole;
+      try { whole = await play(audio); } finally { b.classList.remove("hint"); }
+      if (!whole) return;
+    }
+  } finally { reading = false; }
+};
+
 (async () => {
   try {
     const me = await api("/api/me");
@@ -571,14 +606,15 @@ $("more").onclick = () => { audioCtx(); $("more").classList.remove("hint"); righ
   } catch { location.href = "/"; return; }
   const skills = await api("/api/game/skills").catch(() => []);
   const box = $("skills");
-  const all = [{ id: "", emoji: "🎲", label: "Alles gemischt" }, ...skills];
+  const all = [{ id: "", emoji: "🎲", label: "Alles gemischt" }, ...skills]; // the label as mixedLabel in gameplay.go
   for (const s of all) {
     const b = document.createElement("button");
     b.className = "topic";
+    b.dataset.skill = s.id;
     b.innerHTML = `<span class="topic-emoji"></span><span class="topic-label"></span>`;
     b.querySelector(".topic-emoji").textContent = s.emoji;
     b.querySelector(".topic-label").textContent = s.label;
-    b.onclick = () => { audioCtx(); skill = s.id; rightCount = 0; loadCues(); next(true); };
+    b.onclick = () => { audioCtx(); stopAudio(); skill = s.id; rightCount = 0; loadCues(); next(true); };
     box.appendChild(b);
   }
 })();

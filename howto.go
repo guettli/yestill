@@ -37,15 +37,23 @@ func howto(t gameTask, mic bool) string {
 		return intro + "Sag den Satz nach. Mama oder Papa tippen dann auf 👍."
 	case t.SpeakOnly && mic:
 		return intro + "Tipp auf 🎤. Dann sag es laut."
-	case t.Count != nil:
-		return intro + "Dann tipp auf die richtige Zahl."
 	}
+	what := "das richtige Bild"
 	for _, c := range t.Choices {
 		if c.Emoji == "" && c.Scene == nil {
-			return intro + "Dann tipp auf die richtige Antwort."
+			what = "die richtige Antwort"
 		}
 	}
-	return intro + "Dann tipp auf das richtige Bild."
+	if t.Count != nil {
+		what = "die richtige Zahl"
+	}
+	how := intro + "Dann tipp auf " + what + "."
+	// Tapping is the first way; speaking also works. Not where the question says the answer
+	// ("Zeig mir den Apfel"): repeating it would skip the listening.
+	if mic && t.Skill != "hoeren" && t.Skill != "wo" {
+		how += " Oder tipp auf 🎤 und sag es."
+	}
+	return how
 }
 
 // spokenHowto is the instruction as said aloud: the buttons' pictures as words.

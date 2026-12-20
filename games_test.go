@@ -597,10 +597,11 @@ func TestEveryGameExplainsItself(t *testing.T) {
 		want string
 	}{
 		{gameTask{Skill: "hoeren", Choices: pics}, true, "Hör gut zu. Dann tipp auf das richtige Bild."},
-		{gameTask{Skill: "uhr", Choices: words}, true, "Schau auf die Uhr. Dann tipp auf die richtige Antwort."},
+		{gameTask{Skill: "uhr", Choices: words}, true, "Schau auf die Uhr. Dann tipp auf die richtige Antwort. Oder tipp auf 🎤 und sag es."},
 		{gameTask{Skill: "benennen", SpeakOnly: true, Choices: words}, true, "Schau das Bild an. Tipp auf 🎤. Dann sag es laut."},
 		{gameTask{Skill: "nachsprechen", SpeakOnly: true, ParentConfirm: true}, false, "Hör gut zu. Sag den Satz nach. Mama oder Papa tippen dann auf 👍."},
-		{gameTask{Skill: "zaehlen", Count: &gameCount{N: 3}, Choices: pics}, true, "Tipp auf jedes Ding und zähl mit. Dann tipp auf die richtige Zahl."},
+		{gameTask{Skill: "zaehlen", Count: &gameCount{N: 3}, Choices: pics}, true, "Tipp auf jedes Ding und zähl mit. Dann tipp auf die richtige Zahl. Oder tipp auf 🎤 und sag es."},
+		{gameTask{Skill: "hoeren", Choices: pics}, false, "Hör gut zu. Dann tipp auf das richtige Bild."},
 	} {
 		if got := howto(c.t, c.mic); got != c.want {
 			t.Errorf("%s: %q", c.t.Skill, got)
@@ -851,5 +852,35 @@ func TestGameNextReadsWrittenAnswersAndCues(t *testing.T) {
 		if cues[k] == "" {
 			t.Errorf("cue %s missing: %s", k, rec.Body)
 		}
+	}
+	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/picker-cues", nil), c)
+	cues = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &cues)
+	for _, k := range []string{"pick", "skill:", "skill:benennen"} {
+		if cues[k] == "" {
+			t.Errorf("picker cue %s missing: %s", k, rec.Body)
+		}
+	}
+}
+
+// The spoken help ("Ist das ein Hund oder eine Katze?") names the two buttons in their order;
+// gameNext does not shuffle choices of a task with a help.
+func TestHelpOrderMatchesButtons(t *testing.T) {
+	first := map[string]bool{}
+	for i := 0; i < 40; i++ {
+		for _, key := range []string{"benennen:1:Hund", "benennen:2:Hund"} {
+			task, ok := buildTask(key, time.Now())
+			if !ok || len(task.Choices) != 2 {
+				t.Fatalf("%s: %+v", key, task)
+			}
+			a, b := strings.Index(task.help, task.Choices[0].Label), strings.LastIndex(task.help, task.Choices[1].Label)
+			if a < 0 || b < 0 || a > b {
+				t.Fatalf("%s: help %q, buttons %s / %s", key, task.help, task.Choices[0].Label, task.Choices[1].Label)
+			}
+			first[key+task.Choices[0].ID] = true
+		}
+	}
+	if len(first) < 4 { // the right answer is not always the first button
+		t.Errorf("order never changes: %v", first)
 	}
 }
