@@ -246,6 +246,48 @@ func TestMatchSpokenChoice(t *testing.T) {
 	if got, _ := matchSpokenChoice("Hunde", animals); got != "Hund" {
 		t.Errorf("plural: %q", got)
 	}
+	// "drei" alone is three o'clock, but inside "halb drei" it belongs to that choice.
+	mixed := []gameChoice{{ID: "drei Uhr", Label: "drei Uhr"}, {ID: "halb drei", Label: "halb drei"}}
+	one := []gameChoice{{ID: "ein Uhr", Label: "ein Uhr"}, {ID: "halb eins", Label: "halb eins"}, {ID: "zwei Uhr", Label: "zwei Uhr"}}
+	for _, c := range []struct {
+		cs          []gameChoice
+		heard, want string
+	}{
+		{mixed, "halb drei", "halb drei"},
+		{mixed, "drei", "drei Uhr"},
+		{mixed, "Es ist drei Uhr.", "drei Uhr"},
+		{one, "eins", "ein Uhr"},
+		{one, "halb eins", "halb eins"},
+		{one, "1 Uhr", "ein Uhr"},
+		{one, "eins oder zwei", ""},
+	} {
+		if got, _ := matchSpokenChoice(c.heard, c.cs); got != c.want {
+			t.Errorf("%q: %q, want %q", c.heard, got, c.want)
+		}
+	}
+}
+
+// What children say instead of the preposition in "Wo ist …?".
+func TestWhereAnswersInChildWords(t *testing.T) {
+	for heard, want := range map[string]string{
+		"Die Katze ist drin.": "in", "drauf": "auf", "Da drunter!": "unter", "daneben": "neben",
+		"hinten": "hinter", "davor": "vor", "unter dem Stuhl": "unter",
+	} {
+		rel := want
+		var cs []gameChoice
+		for _, r := range []string{rel, "neben", "auf", "in"} {
+			if r != rel || len(cs) == 0 {
+				cs = append(cs, gameChoice{ID: r, Label: r, Alt: whereAlts[r]})
+			}
+		}
+		if got, _ := matchSpokenChoice(heard, cs); got != want {
+			t.Errorf("%q: %q, want %q", heard, got, want)
+		}
+	}
+	task, ok := buildTask("wo:1:in:Katze", time.Now())
+	if !ok || len(task.Choices[0].Alt) == 0 {
+		t.Fatalf("scene choices without child words: %+v", task.Choices)
+	}
 }
 
 type fixedSTT struct {

@@ -360,11 +360,21 @@ var gameSkills = []*gameSkill{
 			}[ref.Word]
 			var cs []gameChoice
 			for _, r := range append([]string{rel}, pickOthers(pool, rel, 2)...) {
-				cs = append(cs, gameChoice{ID: r, Label: r, Scene: &gameScene{Object: obj.Emoji, Ref: ref.Emoji, Rel: r}})
+				cs = append(cs, gameChoice{ID: r, Label: r, Alt: whereAlts[r], Scene: &gameScene{Object: obj.Emoji, Ref: ref.Emoji, Rel: r}})
 			}
 			return gameTask{Prompt: "Zeig mir: " + sentence, Choices: shuffled(dedupeChoices(cs)), answer: rel, said: sentence}
 		},
 	},
+}
+
+// whereAlts are what children say instead of the preposition: "Die Katze ist drin."
+var whereAlts = map[string][]string{
+	"in":     {"drin", "drinnen", "rein", "innen"},
+	"auf":    {"drauf", "darauf", "oben"},
+	"unter":  {"drunter", "darunter", "unten"},
+	"neben":  {"daneben"},
+	"vor":    {"davor", "vorne"},
+	"hinter": {"dahinter", "hinten"},
 }
 
 var whereObjects = []noun{{"Katze", "🐱", "die"}, {"Ball", "⚽", "der"}, {"Ente", "🦆", "die"}, {"Hund", "🐶", "der"}}
