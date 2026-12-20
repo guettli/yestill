@@ -723,37 +723,26 @@ func (a *app) gameSpoken(w http.ResponseWriter, r *http.Request, u *user) {
 		"audio": a.gameSay(r, u, loc.voice(u.Tempo), tapHint).Audio})
 }
 
-// matchSpokenChoice returns the choice the utterance names, if exactly one matches. A form inside
-// a longer matched form of another choice does not count: "halb drei" is not also "drei (Uhr)".
+// matchSpokenChoice returns the choice the utterance names, if exactly one matches.
 func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
 	heard = strings.TrimSpace(heard)
 	if heard == "" {
 		return "", false
 	}
-	type match struct{ id, form string }
-	var ms []match
-	for _, c := range choices {
-		for _, n := range spokenForms(c) {
-			if n != "" && saysWord(heard, n) {
-				ms = append(ms, match{c.ID, n})
-			}
-		}
-	}
 	found := ""
-	for _, m := range ms {
-		inside := false
-		for _, o := range ms {
-			if o.id != m.id && len(strings.Fields(o.form)) > len(strings.Fields(m.form)) && saysWord(o.form, m.form) {
-				inside = true
-			}
-		}
-		if inside {
+	for _, c := range choices {
+		// "halb drei" or "Viertel nach drei" is not "drei Uhr" (only the hour would match).
+		if strings.HasSuffix(c.Label, " Uhr") && (saysWord(heard, "halb") || saysWord(heard, "viertel")) {
 			continue
 		}
-		if found != "" && found != m.id {
-			return "", false // several choices named: not clear
+		for _, n := range spokenForms(c) {
+			if n != "" && saysWord(heard, n) {
+				if found != "" && found != c.ID {
+					return "", false // several choices named: not clear
+				}
+				found = c.ID
+			}
 		}
-		found = m.id
 	}
 	return found, found != ""
 }
@@ -770,7 +759,7 @@ func spokenForms(c gameChoice) []string {
 	if strings.HasSuffix(c.Label, " Uhr") && c.Label != "ein Uhr" {
 		forms = append(forms, strings.TrimSuffix(c.Label, " Uhr"))
 	}
-	if c.Label == "ein Uhr" { // "eins" alone; "halb eins" still goes to its own choice
+	if c.Label == "ein Uhr" { // "eins" alone (not "halb eins": see matchSpokenChoice)
 		forms = append(forms, "eins")
 	}
 	words := strings.Fields(c.Label)

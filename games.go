@@ -367,14 +367,16 @@ var gameSkills = []*gameSkill{
 	},
 }
 
-// whereAlts are what children say instead of the preposition: "Die Katze ist drin."
+// whereAlts are what children say instead of the preposition: "Die Katze ist drin.", "unterm
+// Stuhl". Not "oben"/"unten" (also said with another preposition: "unten neben dem Stuhl") and
+// not "rein" (often a misheard "nein").
 var whereAlts = map[string][]string{
-	"in":     {"drin", "drinnen", "rein", "innen"},
-	"auf":    {"drauf", "darauf", "oben"},
-	"unter":  {"drunter", "darunter", "unten"},
+	"in":     {"drin", "drinnen", "im"},
+	"auf":    {"drauf", "darauf", "aufm"},
+	"unter":  {"drunter", "darunter", "unterm"},
 	"neben":  {"daneben"},
-	"vor":    {"davor", "vorne"},
-	"hinter": {"dahinter", "hinten"},
+	"vor":    {"davor", "vorne", "vorm"},
+	"hinter": {"dahinter", "hinten", "hinterm"},
 }
 
 var whereObjects = []noun{{"Katze", "🐱", "die"}, {"Ball", "⚽", "der"}, {"Ente", "🦆", "die"}, {"Hund", "🐶", "der"}}
