@@ -92,7 +92,7 @@
     </div>
   </section>
   <p id="err" class="error"></p>
-  <button id="retry" class="say" hidden>🔁 Nochmal versuchen</button>
+  <button id="retry" class="say" hidden>🔄 Nochmal versuchen</button>
 </main>
 <script src="/common.js"></script>
 <script src="/feedback.js"></script>
@@ -243,11 +243,12 @@ function dots(count, of) {
 
 async function next(fresh) {
   let data;
-  $("err").textContent = ""; $("retry").hidden = true;
+  $("err").textContent = ""; $("retry").hidden = true; $("again").hidden = false;
   try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}${hasMic() ? "" : "mic=0&"}skill=${encodeURIComponent(skill)}`); } catch (e) {
     // No network or a restarted server: never leave the child with only red text.
     $("err").textContent = e.message;
     $("choices").classList.add("locked");
+    $("again").hidden = true; $("explain").hidden = true; $("help").hidden = true; // only one thing to tap: 🔄
     $("retry").hidden = false;
     $("retry").classList.add("hint");
     $("retry").onclick = () => { audioCtx(); next(fresh); };
@@ -575,20 +576,24 @@ $("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || exp
 $("more").onclick = () => { audioCtx(); $("more").classList.remove("hint"); rightCount = 0; loadCues(); next(true); };
 
 // 🔊 on the picker: the question, then each game's name while its button glows.
-let reading = false;
+let reading = false, pickerCues = null;
 $("readPick").onclick = async () => {
   audioCtx();
   $("readPick").classList.remove("hint");
-  if (reading) { stopAudio(); return; } // a second tap stops it
+  if (reading) { stopAudio(); return; } // a second tap stops it, also while loading
   reading = true;
+  const gen = playGen;
   try {
-    await loadCues();
-    if (!(await play(cues.pick))) return;
+    if (!pickerCues) pickerCues = await api("/api/game/picker-cues").catch(() => null);
+    if (!pickerCues || gen !== playGen || $("pick").hidden) return; // stopped, or a game was chosen
+    if (!(await play(pickerCues.pick))) return;
     for (const b of $("skills").children) {
       if ($("pick").hidden) return; // a game was chosen
+      const audio = pickerCues["skill:" + b.dataset.skill];
+      if (!audio) continue; // its voice failed: go on with the next game
       b.classList.add("hint");
       let whole;
-      try { whole = await play(cues["skill:" + b.dataset.skill]); } finally { b.classList.remove("hint"); }
+      try { whole = await play(audio); } finally { b.classList.remove("hint"); }
       if (!whole) return;
     }
   } finally { reading = false; }

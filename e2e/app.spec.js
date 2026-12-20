@@ -200,6 +200,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await kid.goto("/games.html");
   await kid.evaluate(() => { window.__clip = { seconds: 4, parts: [["speech", 0, 1, 0.35]] }; }); // until the next page load
   // 🔊 reads the question and every game's name while its button glows.
+  await expect(kid.locator(".topic").first()).toBeVisible();
   await kid.evaluate(() => {
     window.__glowed = new Set();
     new MutationObserver((ms) => ms.forEach((m) => m.target.classList.contains("hint") && window.__glowed.add(m.target.dataset.skill)))

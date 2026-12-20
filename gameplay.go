@@ -416,12 +416,13 @@ func wordChoices(t gameTask) bool {
 // mixedLabel is the picker's button for a mixed round (skill "").
 const mixedLabel = "Alles gemischt"
 
+const pickQuestion = "Was möchtest du spielen?"
+
 // gameCueTexts are short sentences the games page plays itself.
 var gameCueTexts = map[string]string{
 	"tap":      "Tipp drauf!",                                 // after a miss: tap the right answer
 	"notHeard": "Ich habe nichts gehört. Versuch es nochmal!", // "Sag es!" heard nothing
 	"end":      "Toll gemacht! Die Runde ist fertig.",
-	"pick":     "Was möchtest du spielen?",
 }
 
 func (a *app) gameCues(w http.ResponseWriter, r *http.Request, u *user) {
@@ -430,8 +431,17 @@ func (a *app) gameCues(w http.ResponseWriter, r *http.Request, u *user) {
 	for k, text := range gameCueTexts {
 		out[k] = a.gameSay(r, u, voice, text).Audio
 	}
-	// The games on the picker, read one by one while each glows ("skill:" + id).
-	out["skill:"] = a.gameSay(r, u, voice, mixedLabel).Audio
+	writeJSON(w, out)
+}
+
+// gamePickerCues are for 🔊 on the picker: the question and each game's name ("skill:" + id).
+// Apart from the cues, so starting a game never waits for them.
+func (a *app) gamePickerCues(w http.ResponseWriter, r *http.Request, u *user) {
+	voice := localeFor(u.Lang).voice(u.Tempo)
+	out := map[string]string{
+		"pick":   a.gameSay(r, u, voice, pickQuestion).Audio,
+		"skill:": a.gameSay(r, u, voice, mixedLabel).Audio,
+	}
 	for _, s := range gameSkills {
 		out["skill:"+s.ID] = a.gameSay(r, u, voice, s.Label).Audio
 	}

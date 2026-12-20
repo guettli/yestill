@@ -48,7 +48,9 @@ func howto(t gameTask, mic bool) string {
 		what = "die richtige Zahl"
 	}
 	how := intro + "Dann tipp auf " + what + "."
-	if mic { // tapping is the first way; speaking also works
+	// Tapping is the first way; speaking also works. Not where the question says the answer
+	// ("Zeig mir den Apfel"): repeating it would skip the listening.
+	if mic && t.Skill != "hoeren" && t.Skill != "wo" {
 		how += " Oder tipp auf 🎤 und sag es."
 	}
 	return how

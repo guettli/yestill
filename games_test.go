@@ -596,7 +596,7 @@ func TestEveryGameExplainsItself(t *testing.T) {
 		mic  bool
 		want string
 	}{
-		{gameTask{Skill: "hoeren", Choices: pics}, true, "Hör gut zu. Dann tipp auf das richtige Bild. Oder tipp auf 🎤 und sag es."},
+		{gameTask{Skill: "hoeren", Choices: pics}, true, "Hör gut zu. Dann tipp auf das richtige Bild."},
 		{gameTask{Skill: "uhr", Choices: words}, true, "Schau auf die Uhr. Dann tipp auf die richtige Antwort. Oder tipp auf 🎤 und sag es."},
 		{gameTask{Skill: "benennen", SpeakOnly: true, Choices: words}, true, "Schau das Bild an. Tipp auf 🎤. Dann sag es laut."},
 		{gameTask{Skill: "nachsprechen", SpeakOnly: true, ParentConfirm: true}, false, "Hör gut zu. Sag den Satz nach. Mama oder Papa tippen dann auf 👍."},
@@ -848,9 +848,17 @@ func TestGameNextReadsWrittenAnswersAndCues(t *testing.T) {
 	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/cues", nil), c)
 	var cues map[string]string
 	_ = json.Unmarshal(rec.Body.Bytes(), &cues)
-	for _, k := range []string{"tap", "notHeard", "end", "pick", "skill:", "skill:benennen"} {
+	for _, k := range []string{"tap", "notHeard", "end"} {
 		if cues[k] == "" {
 			t.Errorf("cue %s missing: %s", k, rec.Body)
+		}
+	}
+	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/picker-cues", nil), c)
+	cues = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &cues)
+	for _, k := range []string{"pick", "skill:", "skill:benennen"} {
+		if cues[k] == "" {
+			t.Errorf("picker cue %s missing: %s", k, rec.Body)
 		}
 	}
 }
