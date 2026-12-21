@@ -228,7 +228,8 @@ var gameSkills = []*gameSkill{
 					pool = append(pool, x.Word)
 				}
 				cs := []gameChoice{{ID: n.Word, Label: n.Word, Emoji: n.Emoji}}
-				for _, o := range pickOthers(pool, n.Word, 2) {
+				// No sound-alike next to it (Kuh/Schuh, Maus/Haus): a first hearing, not a hard contrast.
+				for _, o := range pickOthers(pool, n.Word, 2, soundAlikes(n.Word, pool)...) {
 					x := nounByWord(o)
 					cs = append(cs, gameChoice{ID: x.Word, Label: x.Word, Emoji: x.Emoji})
 				}

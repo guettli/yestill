@@ -1065,6 +1065,14 @@ func TestListeningStartsWithTargetWords(t *testing.T) {
 			t.Errorf("choice %+v", c)
 		}
 	}
+	// No sound-alike picture next to a target word: Kuh never with Schuh.
+	for i := 0; i < 100; i++ {
+		for _, c := range skillByID("hoeren").make(1, "Kuh", now).Choices {
+			if c.ID == "Schuh" {
+				t.Fatal("Kuh next to Schuh")
+			}
+		}
+	}
 	// Without target words only the listening pictures come.
 	listen := map[string]bool{}
 	for _, n := range listenNouns {

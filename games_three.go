@@ -287,8 +287,9 @@ func targetNamingKeys(targetWords string) map[string]bool {
 // targetCardKeys returns the cards that start with the child's target words: naming
 // ("Was ist das?") and listening ("Zeig mir den Ball.").
 func targetCardKeys(targetWords string) map[string]bool {
-	out := targetNamingKeys(targetWords)
+	out := map[string]bool{}
 	for _, n := range targetNouns(targetWords) {
+		out[cardKey("benennen", 1, n.Word)] = true
 		out[cardKey("hoeren", 1, n.Word)] = true
 	}
 	return out

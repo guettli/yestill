@@ -89,7 +89,8 @@ Unter `/admin.html` pro Kind:
 - **Zielwörter** (z. B. von der Logopädin): Die KI benutzt sie, wenn sie passen, ohne
   Nachsprechen zu verlangen. In „Was ist das?“ und „👂 Zuhören“ kommen sie unter den neuen
   Bildern zuerst dran, wenn es ein Bild dazu gibt („Schuhe anziehen“ → Schuh). So hört das Kind
-  das Wort erst („Zeig mir den Schuh.“) und sagt es dann selbst.
+  das Wort („Zeig mir den Schuh.“) und sagt es selbst. Einmal gelernte Bilder kommen zur
+  Wiederholung weiter, auch wenn das Wort aus der Liste gestrichen wird.
 - **Sprechtempo** der Stimme, **Pause** bis Ende der Aufnahme, **Wartezeit** bis zum ersten Wort.
 - **Erinnerungen** an frühere Gespräche an/aus. Etwa 10 Minuten nach einem Gespräch entsteht eine
   **Notiz für die Eltern** (worüber gesprochen wurde, Idee für die nächsten Tage, Wörter aus dem
