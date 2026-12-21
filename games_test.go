@@ -1008,3 +1008,30 @@ func TestSilentGames(t *testing.T) {
 		}
 	}
 }
+
+// "Muster": the row repeats AB (level 1) or AAB (level 2), and the answer is what comes next.
+func TestPatternTasks(t *testing.T) {
+	emoji := map[string]string{}
+	for _, n := range patternThings {
+		emoji[n.Word] = n.Emoji
+	}
+	nexts := map[string]bool{}
+	for i := 0; i < 100; i++ {
+		for level, period := range map[int]int{1: 2, 2: 3} {
+			task := patternTask(level, "Apfel+Banane")
+			row := append(append([]string{}, task.Row...), emoji[task.answer])
+			for j := period; j < len(row); j++ {
+				if row[j] != row[j-period] {
+					t.Fatalf("level %d: %v then %s", level, task.Row, task.answer)
+				}
+			}
+			if len(task.Row) < 4 || len(task.Choices) != 3 || !task.Silent {
+				t.Fatalf("level %d: %+v", level, task)
+			}
+			nexts[task.answer] = true
+		}
+	}
+	if !nexts["Apfel"] || !nexts["Banane"] {
+		t.Errorf("the next picture is always the same: %v", nexts)
+	}
+}

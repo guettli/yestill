@@ -55,6 +55,8 @@ type gameTask struct {
 	// Silent tasks are shown, not spoken (see games_silent.go). Shadow: Big as a black silhouette.
 	Silent bool `json:"silent,omitempty"`
 	Shadow bool `json:"shadow,omitempty"`
+	// Row is a pattern of pictures; the empty frame after it is what comes next (silent).
+	Row []string `json:"row,omitempty"`
 	// Question is the part of a long prompt that 🔁 repeats (stories).
 	Question string       `json:"question,omitempty"`
 	Choices  []gameChoice `json:"choices"`

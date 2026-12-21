@@ -51,6 +51,11 @@
   .frame { width: min(26vw, 150px); height: min(26vw, 150px); border: 5px dashed var(--border); border-radius: 24px;
     display: flex; align-items: center; justify-content: center; font-size: min(20vw, 110px); line-height: 1; }
   .frame.filled { border-style: solid; border-color: var(--accent); }
+  /* "Muster": a row of pictures and the empty frame for the next one. */
+  .pattern { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; max-width: 640px; }
+  .pattern span { font-size: min(11vw, 60px); line-height: 1.1; border-radius: 14px; padding: 2px; }
+  .pattern .frame { width: min(15vw, 76px); height: min(15vw, 76px); font-size: min(11vw, 60px); border-width: 4px; border-radius: 16px; }
+  .pattern span.beat { animation: none; background: rgba(47,158,68,.25); }
   /* Grey, not black: also visible on the dark background (dark mode). */
   .big.shadow { filter: brightness(0) invert(.45); }
   .big { transition: filter .8s; }
@@ -283,7 +288,13 @@ async function next(fresh) {
   v.innerHTML = "";
   const silent = !!current.silent;
   $("prompt").hidden = silent; $("again").hidden = silent;
-  if (silent) { // the picture and an empty frame: what belongs in it?
+  if (silent && current.row) { // a pattern and the empty frame for what comes next
+    const row = document.createElement("div");
+    row.className = "pattern";
+    for (const e of current.row) { const s = document.createElement("span"); s.textContent = e; row.appendChild(s); }
+    const f = document.createElement("div"); f.className = "frame"; f.id = "frame"; row.appendChild(f);
+    v.appendChild(row);
+  } else if (silent) { // the picture and an empty frame: what belongs in it?
     const row = document.createElement("div");
     row.className = "silent-row";
     const b = document.createElement("div");
@@ -327,7 +338,17 @@ async function next(fresh) {
   }
   if (silent) { // nothing is spoken: tap right away; the first time the answer glows (a demo)
     $("howto").hidden = true; $("explain").hidden = true; $("help").hidden = true;
-    box.classList.remove("locked", "waiting"); $("visual").classList.remove("locked");
+    $("visual").classList.remove("locked");
+    if (current.row) { // the pattern lights up picture by picture, like a beat, then the empty frame
+      const key = current.key;
+      for (const s of $("visual").querySelectorAll(".pattern span")) {
+        s.classList.add("beat"); await sleep(350); s.classList.remove("beat");
+        if (!current || current.key !== key) return;
+      }
+      $("frame").classList.add("hint");
+      setTimeout(() => $("frame") && $("frame").classList.remove("hint"), 1500);
+    }
+    box.classList.remove("locked", "waiting");
     const demo = data.demo && [...box.children].find((b) => b.dataset.id === data.demo);
     if (demo) demo.classList.add("hint");
     promptPlaying = false;
