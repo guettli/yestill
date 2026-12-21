@@ -137,7 +137,7 @@ type gameSession struct {
 	skillIdx   int
 	recent     []string        // keys of the last tasks, to avoid repeats
 	explained  map[string]bool // instructions already spoken in this round
-	targets    map[string]bool // card keys of the child's target words: introduced first
+	targets    map[string]bool // card keys of the child's target words (naming, listening): introduced first
 	demoKey    string          // a silent task shown with its answer glowing (counts as helped)
 }
 
@@ -239,7 +239,11 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string,
 		// The child's target words first, on any open level.
 		var target []string
 		for l := 1; l <= level && len(sess.targets) > 0; l++ {
-			for _, it := range s.items(l) {
+			its := s.items(l)
+			if s.targetItems != nil {
+				its = append(append([]string{}, its...), s.targetItems(l)...)
+			}
+			for _, it := range its {
 				if k := cardKey(s.ID, l, it); sess.targets[k] && fresh(l, it) {
 					target = append(target, k)
 				}
@@ -338,7 +342,7 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 		sess.count, sess.lastMiss, sess.missesRow, sess.recent, sess.speakCount = 0, false, 0, nil, 0
 		sess.explained = nil
 	}
-	sess.targets = targetNamingKeys(u.TargetWords)
+	sess.targets = targetCardKeys(u.TargetWords)
 	only := r.URL.Query().Get("skill")
 	// No microphone: no naming tasks. Mixed rounds: at most two of them.
 	noSpeak := r.URL.Query().Get("mic") == "0" || only == "" && sess.speakCount >= 2

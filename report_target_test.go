@@ -18,10 +18,11 @@ func TestReportTargetWordsInNamingGame(t *testing.T) {
 		g("benennen:1:Kuh", "Pferd", false),           // missed
 		g("benennen:1:Hund", "🎤 Hund („Hund“)", true), // said, but not a target word
 		g("hoeren:1:Ball", "Ball", true),              // another game
+		g("hoeren:1:Pferd", "Pferd", true),            // a target word only heard: neither said nor not said
 		g("benennen:1:Ball", "🎤 Ball („Ball“)", true), // twice: listed once
 		g("benennen:1:Ball", "Ball", true),            // also tapped once: still only "said"
 	}
-	rep := buildReport(nil, games, nil, nil, "Ball\nSchuhe anziehen\nKühe", now, now)
+	rep := buildReport(nil, games, nil, nil, "Ball\nSchuhe anziehen\nKühe\nPferd", now, now)
 	if len(rep) != 1 {
 		t.Fatalf("days: %d", len(rep))
 	}

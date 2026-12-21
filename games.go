@@ -91,6 +91,9 @@ type gameSkill struct {
 	// items returns all item ids of a level (stable), make builds the task for one.
 	items func(level int) []string
 	make  func(level int, item string, now time.Time) gameTask
+	// targetItems, if set, are more items of a level that only come for a child who practises
+	// them (target words): make must handle them too.
+	targetItems func(level int) []string
 }
 
 // Leitner intervals per box (box 1 = not yet solved / just missed).
@@ -178,8 +181,9 @@ func shuffled(cs []gameChoice) []gameChoice {
 	return cs
 }
 
+// nounByWord finds a picture word (listening and naming games share them).
 func nounByWord(w string) noun {
-	for _, n := range listenNouns {
+	for _, n := range namingNouns {
 		if n.Word == w {
 			return n
 		}
@@ -205,6 +209,17 @@ var gameSkills = []*gameSkill{
 			}
 			return out
 		},
+		// The child's target words with a picture: hearing them first, then saying them.
+		targetItems: func(level int) []string {
+			if level != 1 {
+				return nil
+			}
+			var out []string
+			for _, n := range namingNouns[len(listenNouns):] {
+				out = append(out, n.Word)
+			}
+			return out
+		},
 		make: func(level int, item string, now time.Time) gameTask {
 			if level == 1 {
 				n := nounByWord(item)
@@ -213,7 +228,8 @@ var gameSkills = []*gameSkill{
 					pool = append(pool, x.Word)
 				}
 				cs := []gameChoice{{ID: n.Word, Label: n.Word, Emoji: n.Emoji}}
-				for _, o := range pickOthers(pool, n.Word, 2) {
+				// No sound-alike next to it (Kuh/Schuh, Maus/Haus): a first hearing, not a hard contrast.
+				for _, o := range pickOthers(pool, n.Word, 2, soundAlikes(n.Word, pool)...) {
 					x := nounByWord(o)
 					cs = append(cs, gameChoice{ID: x.Word, Label: x.Word, Emoji: x.Emoji})
 				}
