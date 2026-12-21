@@ -271,6 +271,13 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   }
   await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
   await expect(kid.locator("#again")).toBeHidden();
+  // "Muster": a row of pictures, the frame for the next one, the answer glows the first time.
+  await kid.goto("/games.html");
+  await kid.locator(".topic", { hasText: "Muster" }).click();
+  await expect(kid.locator(".pattern .frame")).toBeVisible();
+  await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 }); // after the beat
+  await kid.locator(".gchoice.hint").click();
+  await expect(kid.locator(".pattern .frame.filled")).toBeVisible();
 
   // Naming: say the word; the written words are a help.
   await kid.goto("/games.html");

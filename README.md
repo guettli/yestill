@@ -58,6 +58,7 @@ Bericht in einer eigenen Spalte.
 |---|---|
 | 🔍 Gleiches finden | Ein Bild, darunter drei (Stufe 2: vier) Bilder: das gleiche antippen |
 | 👤 Schatten | Ein schwarzer Umriss: zu welchem Bild gehört er? Danach wird er bunt |
+| 🔁 Muster | 🍎🍌🍎🍌 und ein leerer Rahmen: was kommt als Nächstes? (Stufe 2: 🍎🍎🍌🍎🍎) |
 | 🎨 Farben finden | 🔴 und Apfel, Banane, Gurke: was ist rot? (Stufe 2 auch orange und lila) |
 
 Auf der Spielauswahl zeigt jedes Spiel, was es braucht: 🔇 ohne Ton, 🔊 mit Ton, 🎤 mit Ton und

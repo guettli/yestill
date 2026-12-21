@@ -89,6 +89,11 @@ func init() {
 			},
 		},
 		&gameSkill{
+			ID: "muster", Emoji: "🔁", Label: "Muster", Levels: 2, Silent: true,
+			items: func(level int) []string { return patternPairs() },
+			make:  func(level int, item string, now time.Time) gameTask { return patternTask(level, item) },
+		},
+		&gameSkill{
 			ID: "farbe", Emoji: "🎨", Label: "Farben finden", Levels: 2, Silent: true,
 			items: func(level int) []string {
 				var out []string
@@ -120,6 +125,61 @@ func init() {
 			},
 		},
 	)
+}
+
+// patternThings are the pictures of "Muster": clear and different at a glance.
+var patternThings = []noun{
+	{"Apfel", "🍎", "der"}, {"Banane", "🍌", "die"}, {"Ball", "⚽", "der"}, {"Auto", "🚗", "das"},
+	{"Stern", "⭐", "der"}, {"Herz", "❤️", "das"}, {"Hund", "🐶", "der"}, {"Katze", "🐱", "die"},
+	{"Blume", "🌸", "die"}, {"Sonne", "☀️", "die"}, {"Fisch", "🐟", "der"}, {"Mond", "🌙", "der"},
+}
+
+// patternLooks are pictures of one color: the third choice never looks like the answer.
+var patternLooks = map[string]string{"Apfel": "rot", "Herz": "rot", "Banane": "gelb", "Stern": "gelb", "Sonne": "gelb", "Mond": "gelb"}
+
+// patternPairs are the items of "Muster": two pictures, "Apfel+Banane".
+func patternPairs() []string {
+	var out []string
+	for i := 0; i+1 < len(patternThings); i += 2 {
+		a, b := patternThings[i], patternThings[i+1]
+		out = append(out, a.Word+"+"+b.Word, b.Word+"+"+a.Word)
+	}
+	return out
+}
+
+// patternTask: level 1 ABAB, level 2 AAB (no ABC: too hard for 3-4 year olds). The row shows the
+// unit at least twice (4-5 pictures, then 6-7), so the next one is sometimes A, sometimes B.
+func patternTask(level int, item string) gameTask {
+	aw, bw, _ := strings.Cut(item, "+")
+	a, b := nounIn(patternThings, aw), nounIn(patternThings, bw)
+	unit := []noun{a, b}
+	if level > 1 {
+		unit = []noun{a, a, b}
+	}
+	n := 4 + rand.IntN(2)
+	if level > 1 {
+		n = 6 + rand.IntN(2) // "A A B A" alone would also fit A B A B
+	}
+	var row []string
+	for i := 0; i < n; i++ {
+		row = append(row, unit[i%len(unit)].Emoji)
+	}
+	next := unit[n%len(unit)]
+	other := a
+	if next == a {
+		other = b
+	}
+	var pool []string
+	for _, x := range patternThings {
+		if x != a && x != b && (patternLooks[x.Word] == "" || patternLooks[x.Word] != patternLooks[a.Word] && patternLooks[x.Word] != patternLooks[b.Word]) {
+			pool = append(pool, x.Word)
+		}
+	}
+	c := nounIn(patternThings, pickOthers(pool, "", 1)[0])
+	cs := []gameChoice{{ID: next.Word, Label: next.Word, Emoji: next.Emoji}, {ID: other.Word, Label: other.Word, Emoji: other.Emoji},
+		{ID: c.Word, Label: c.Word, Emoji: c.Emoji}}
+	return gameTask{Prompt: "Was kommt als Nächstes?", Row: row, Silent: true, Choices: cs, minChoices: len(cs),
+		answer: next.Word, said: "Als Nächstes kommt " + next.indefinite() + "."}
 }
 
 // genitiveOf returns "des Elefanten", "der Giraffe" (for the parents' text only).
