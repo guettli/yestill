@@ -134,6 +134,9 @@ var patternThings = []noun{
 	{"Blume", "🌸", "die"}, {"Sonne", "☀️", "die"}, {"Fisch", "🐟", "der"}, {"Mond", "🌙", "der"},
 }
 
+// patternLooks are pictures of one color: the third choice never looks like the answer.
+var patternLooks = map[string]string{"Apfel": "rot", "Herz": "rot", "Banane": "gelb", "Stern": "gelb", "Sonne": "gelb", "Mond": "gelb"}
+
 // patternPairs are the items of "Muster": two pictures, "Apfel+Banane".
 func patternPairs() []string {
 	var out []string
@@ -144,8 +147,8 @@ func patternPairs() []string {
 	return out
 }
 
-// patternTask: level 1 ABAB, level 2 AAB (no ABC: too hard for 3-4 year olds). The row has 4 to
-// 6 pictures, so the next one is sometimes A, sometimes B.
+// patternTask: level 1 ABAB, level 2 AAB (no ABC: too hard for 3-4 year olds). The row shows the
+// unit at least twice (4-5 pictures, then 6-7), so the next one is sometimes A, sometimes B.
 func patternTask(level int, item string) gameTask {
 	aw, bw, _ := strings.Cut(item, "+")
 	a, b := nounIn(patternThings, aw), nounIn(patternThings, bw)
@@ -153,7 +156,10 @@ func patternTask(level int, item string) gameTask {
 	if level > 1 {
 		unit = []noun{a, a, b}
 	}
-	n := 4 + rand.IntN(3)
+	n := 4 + rand.IntN(2)
+	if level > 1 {
+		n = 6 + rand.IntN(2) // "A A B A" alone would also fit A B A B
+	}
 	var row []string
 	for i := 0; i < n; i++ {
 		row = append(row, unit[i%len(unit)].Emoji)
@@ -165,7 +171,7 @@ func patternTask(level int, item string) gameTask {
 	}
 	var pool []string
 	for _, x := range patternThings {
-		if x != a && x != b {
+		if x != a && x != b && (patternLooks[x.Word] == "" || patternLooks[x.Word] != patternLooks[a.Word] && patternLooks[x.Word] != patternLooks[b.Word]) {
 			pool = append(pool, x.Word)
 		}
 	}

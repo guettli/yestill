@@ -1025,10 +1025,19 @@ func TestPatternTasks(t *testing.T) {
 					t.Fatalf("level %d: %v then %s", level, task.Row, task.answer)
 				}
 			}
-			if len(task.Row) < 4 || len(task.Choices) != 3 || !task.Silent {
+			if len(task.Row) < 2*period || len(task.Choices) != 3 || !task.Silent {
 				t.Fatalf("level %d: %+v", level, task)
 			}
 			nexts[task.answer] = true
+		}
+	}
+	for _, pair := range patternPairs() { // the third picture is neither A nor B nor of their color
+		task := patternTask(1, pair)
+		a, b, _ := strings.Cut(pair, "+")
+		for _, c := range task.Choices {
+			if c.ID != a && c.ID != b && patternLooks[c.ID] != "" && (patternLooks[c.ID] == patternLooks[a] || patternLooks[c.ID] == patternLooks[b]) {
+				t.Errorf("%s: %s looks alike", pair, c.ID)
+			}
 		}
 	}
 	if !nexts["Apfel"] || !nexts["Banane"] {
