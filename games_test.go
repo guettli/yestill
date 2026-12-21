@@ -1044,3 +1044,39 @@ func TestPatternTasks(t *testing.T) {
 		t.Errorf("the next picture is always the same: %v", nexts)
 	}
 }
+
+// Zuhören starts with the child's target words too, also those only the naming game has.
+func TestListeningStartsWithTargetWords(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct{ words, want string }{{"Pferd reiten", "hoeren:1:Pferd"}, {"der Ball", "hoeren:1:Ball"}} {
+		for i := 0; i < 30; i++ {
+			sess := &gameSession{targets: targetCardKeys(tc.words)}
+			if k := chooseNext(sess, nil, now, "hoeren", false); k != tc.want {
+				t.Fatalf("%s: got %s, want %s", tc.words, k, tc.want)
+			}
+		}
+	}
+	task := skillByID("hoeren").make(1, "Pferd", now)
+	if task.Prompt != "Zeig mir das Pferd." || task.answer != "Pferd" || len(task.Choices) != 3 {
+		t.Fatalf("task: %+v", task)
+	}
+	for _, c := range task.Choices {
+		if c.Emoji == "" || c.ID == "Pferd" && c.Emoji != "🐴" {
+			t.Errorf("choice %+v", c)
+		}
+	}
+	// Without target words only the listening pictures come.
+	listen := map[string]bool{}
+	for _, n := range listenNouns {
+		listen[cardKey("hoeren", 1, n.Word)] = true
+	}
+	for i := 0; i < 200; i++ {
+		if k := chooseNext(&gameSession{}, nil, now, "hoeren", false); !listen[k] {
+			t.Fatalf("got %s without target words", k)
+		}
+	}
+	// The report still counts only the naming game as "said".
+	if targetNamingKeys("Pferd")["hoeren:1:Pferd"] {
+		t.Error("listening cards are not naming cards")
+	}
+}

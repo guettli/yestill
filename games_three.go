@@ -258,19 +258,38 @@ var namingNouns = append(append([]noun{}, listenNouns...),
 	noun{"Fuß", "🦶", "der"},
 )
 
-// targetNamingKeys returns the naming cards of the child's target words (from the speech
+// targetNouns returns the picture words among the child's target words (from the speech
 // therapist, one per line): "Schuhe anziehen" -> Schuh, "der Ball" -> Ball, "Kühe" -> Kuh.
-// Words without a picture are left out. New naming cards start with these.
-func targetNamingKeys(targetWords string) map[string]bool {
-	out := map[string]bool{}
+// Words without a picture are left out.
+func targetNouns(targetWords string) []noun {
+	var out []noun
 	for _, line := range targetList(targetWords) {
 		for _, w := range strings.Fields(line) {
 			for _, n := range namingNouns {
 				if wordMatches(foldWord(w), foldWord(n.Word)) {
-					out[cardKey("benennen", 1, n.Word)] = true
+					out = append(out, n)
 				}
 			}
 		}
+	}
+	return out
+}
+
+// targetNamingKeys returns the "Was ist das?" cards of the child's target words.
+func targetNamingKeys(targetWords string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range targetNouns(targetWords) {
+		out[cardKey("benennen", 1, n.Word)] = true
+	}
+	return out
+}
+
+// targetCardKeys returns the cards that start with the child's target words: naming
+// ("Was ist das?") and listening ("Zeig mir den Ball.").
+func targetCardKeys(targetWords string) map[string]bool {
+	out := targetNamingKeys(targetWords)
+	for _, n := range targetNouns(targetWords) {
+		out[cardKey("hoeren", 1, n.Word)] = true
 	}
 	return out
 }
