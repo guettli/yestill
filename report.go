@@ -44,6 +44,8 @@ type dayReport struct {
 	// day (only tapped, solved with help, or a wrong answer).
 	GameTargetSaid    []string `json:"gameTargetSaid"`
 	GameTargetNotSaid []string `json:"gameTargetNotSaid"`
+	// Answers in games without sound (🔇): only tapped, so not in the numbers above.
+	GameSilent int `json:"gameSilent"`
 }
 
 type gameLogLine struct {
@@ -199,6 +201,10 @@ func buildReport(lines []reportLine, games []gameLogLine, sums []summaryRow, not
 	for _, g := range games {
 		d := byDay[dayKey(g.ts)]
 		if d == nil {
+			continue
+		}
+		if s, _, _, _ := parseCardKey(g.key); skillByID(s) != nil && skillByID(s).Silent {
+			d.GameSilent++
 			continue
 		}
 		d.GameAnswers++
@@ -422,7 +428,7 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 	_ = cw.Write([]string{"Tag", "Gesagt", "Verstanden", "Getippt", "Typische Länge (Wörter)", "Anzahl dafür",
 		"Zielwörter spontan", "Zielwörter nachgesprochen", "Längste Äußerungen (wie erkannt)", "Nicht verstanden",
 		"Notiz der Eltern", "Zusammenfassung der KI", "Spiele: Antworten", "Spiele: richtig ohne Hilfe", "Spiele: richtig gesagt",
-		"Spiele: Beispiele (wie erkannt)", "Was ist das?: Zielwörter gesagt", "Was ist das?: Zielwörter noch nicht gesagt (getippt, mit Hilfe oder falsch)"})
+		"Spiele: Beispiele (wie erkannt)", "Was ist das?: Zielwörter gesagt", "Was ist das?: Zielwörter noch nicht gesagt (getippt, mit Hilfe oder falsch)", "Spiele ohne Ton: Antworten"})
 	for _, d := range rep {
 		_ = cw.Write([]string{d.Day, strconv.Itoa(d.Said), strconv.Itoa(d.Understood), strconv.Itoa(d.Tapped),
 			strings.Replace(strconv.FormatFloat(d.MedianWords, 'f', 1, 64), ".", ",", 1), strconv.Itoa(d.MedianN),
@@ -431,7 +437,7 @@ func (a *app) adminReport(w http.ResponseWriter, r *http.Request, _ *user) {
 			csvSafe(d.ParentNote), csvSafe(strings.Join(d.AISummaries, " | ")),
 			strconv.Itoa(d.GameAnswers), strconv.Itoa(d.GameRight), strconv.Itoa(d.GameSpoken),
 			csvSafe(strings.Join(d.GameHeard, " | ")),
-			csvSafe(strings.Join(d.GameTargetSaid, ", ")), csvSafe(strings.Join(d.GameTargetNotSaid, ", "))})
+			csvSafe(strings.Join(d.GameTargetSaid, ", ")), csvSafe(strings.Join(d.GameTargetNotSaid, ", ")), strconv.Itoa(d.GameSilent)})
 	}
 	cw.Flush()
 }

@@ -138,18 +138,18 @@ type gameSession struct {
 	recent     []string        // keys of the last tasks, to avoid repeats
 	explained  map[string]bool // instructions already spoken in this round
 	targets    map[string]bool // card keys of the child's target words: introduced first
+	demoKey    string          // a silent task shown with its answer glowing (counts as helped)
 }
 
 // chooseNext picks the next card: after a miss something the child knows well; otherwise due
 // cards first, then a new card from the next skill in turn (variety), at its unlocked level.
 func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string, noSpeak bool) string {
-	skills := gameSkills
+	var skills []*gameSkill
 	if s := skillByID(only); s != nil {
 		skills = []*gameSkill{s}
-	} else if noSpeak {
-		skills = nil
+	} else {
 		for _, s := range gameSkills {
-			if !s.SpeakOnly {
+			if !s.Silent && !(noSpeak && s.SpeakOnly) { // silent games only on their own
 				skills = append(skills, s)
 			}
 		}
@@ -191,7 +191,15 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string,
 			easy = skills
 		}
 		s := easy[rand.IntN(len(easy))]
-		items := s.items(1)
+		var items []string
+		for _, it := range s.items(1) {
+			if !recent(cardKey(s.ID, 1, it)) { // not the task just missed
+				items = append(items, it)
+			}
+		}
+		if len(items) == 0 {
+			items = s.items(1)
+		}
 		return cardKey(s.ID, 1, items[rand.IntN(len(items))])
 	}
 
@@ -301,15 +309,17 @@ func (g *gamer) session(userID int64) *gameSession {
 var praise = []string{"Super!", "Richtig!", "Toll gemacht!", "Ja, genau!", "Prima!", "Klasse!"}
 
 type gameSkillInfo struct {
-	ID    string `json:"id"`
-	Emoji string `json:"emoji"`
-	Label string `json:"label"`
+	ID     string `json:"id"`
+	Emoji  string `json:"emoji"`
+	Label  string `json:"label"`
+	Silent bool   `json:"silent,omitempty"` // no sound, no microphone
+	Speak  bool   `json:"speak,omitempty"`  // answered by speaking (a microphone helps)
 }
 
 func (a *app) gameSkillsList(w http.ResponseWriter, r *http.Request, u *user) {
 	out := []gameSkillInfo{}
 	for _, s := range gameSkills {
-		out = append(out, gameSkillInfo{s.ID, s.Emoji, s.Label})
+		out = append(out, gameSkillInfo{s.ID, s.Emoji, s.Label, s.Silent, s.SpeakOnly})
 	}
 	writeJSON(w, out)
 }
@@ -371,10 +381,33 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	count := sess.count
 	how := howto(t, r.URL.Query().Get("mic") != "0")
-	explain := !sess.explained[how]
 	if sess.explained == nil {
 		sess.explained = map[string]bool{}
 	}
+	if t.Silent {
+		// Nothing is spoken. The first task of the game in this round shows the answer glowing.
+		// Only for a new card: a due card is a real test, its schedule must not move.
+		isNew := true
+		for _, c := range cards {
+			if c.Key == t.Key {
+				isNew = false
+			}
+		}
+		demo := isNew && !sess.explained["demo:"+t.Skill]
+		if demo {
+			sess.explained["demo:"+t.Skill] = true
+		}
+		sess.demoKey = ""
+		out := map[string]any{"task": t, "count": count, "of": gameSessionLength}
+		if demo {
+			sess.demoKey = t.Key
+			out["demo"] = t.answer
+		}
+		a.games.mu.Unlock()
+		writeJSON(w, out)
+		return
+	}
+	explain := !sess.explained[how]
 	sess.explained[how] = true
 	a.games.mu.Unlock()
 	loc := localeFor(u.Lang)
@@ -508,14 +541,20 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	// A speak-only task solved by tapping the help is "helped": friendly, but not yet solved,
 	// so it comes back soon to be said.
 	helped := t.SpeakOnly && !spoken && correct
+	// A silent task with its answer shown glowing (demo) is not a test: helped, never a miss. A
+	// wrong tap still gets the right picture glowing, like any miss.
+	demo := t.Silent && sess.demoKey == t.Key
+	if demo {
+		helped = true
+	}
 	if t.repeat && heard == "" {
 		helped = correct // "👍 Gesagt" is always a parent's tap, also without a microphone
 	}
 	reward := sess.reward
 	sess.current = nil
-	sess.lastMiss = !correct
+	sess.lastMiss = !correct && !demo
 	sess.count++
-	if correct {
+	if correct || demo {
 		sess.missesRow = 0
 	} else {
 		sess.missesRow++
@@ -536,8 +575,15 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	case correct:
 		outcome = answerRight
 	}
-	if err := a.db.recordAnswer(u.ID, *t, logged, outcome, reward, time.Now()); err != nil {
+	if demo && !correct {
+		// A wrong tap while the answer glowed: neither solved nor missed, so not recorded (the
+		// card stays new).
+	} else if err := a.db.recordAnswer(u.ID, *t, logged, outcome, reward, time.Now()); err != nil {
 		log.Printf("game: %v", err)
+	}
+	if t.Silent { // nothing to say: the page shows a star, or the right picture glowing
+		writeJSON(w, map[string]any{"correct": correct, "answer": t.answer, "text": t.said, "clips": []string{}})
+		return
 	}
 	// Always positive. Right: praise, then the answer as a sentence. Not right: "Schau mal: …"
 	// with the right picture highlighted; the child taps it and hears the praise ("after").

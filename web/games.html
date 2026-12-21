@@ -44,6 +44,16 @@
   .gchoice .e.dots { font-size: 26px; letter-spacing: 2px; max-width: 110px; line-height: 1.2; }
   .scene { position: relative; width: 140px; height: 140px; overflow: hidden; }
   .scene span { position: absolute; line-height: 1; }
+  .group { font-size: 1.3rem; margin: 6px 0 -6px; }
+  .topic { position: relative; }
+  .topic .badge { position: absolute; top: 6px; right: 8px; font-size: 1.1rem; }
+  .silent-row { display: flex; align-items: center; gap: 24px; }
+  .frame { width: min(26vw, 150px); height: min(26vw, 150px); border: 5px dashed var(--border); border-radius: 24px;
+    display: flex; align-items: center; justify-content: center; font-size: min(20vw, 110px); line-height: 1; }
+  .frame.filled { border-style: solid; border-color: var(--accent); }
+  /* Grey, not black: also visible on the dark background (dark mode). */
+  .big.shadow { filter: brightness(0) invert(.45); }
+  .big { transition: filter .8s; }
   .skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: 100%; max-width: 520px; }
   .stars { font-size: 3rem; letter-spacing: .1em; text-align: center; }
   .celebrate { animation: pop .6s ease-out; }
@@ -68,8 +78,11 @@
 
   <section id="pick" class="games">
     <div class="prompt">Was möchtest du spielen? <button id="readPick" class="hint" aria-label="Vorlesen">🔊</button></div>
+    <h2 class="group">🔊 Mit Ton</h2>
     <div class="skills" id="skills"></div>
-    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). 🔊 liest die Spiele vor. Am Anfang am besten zusammen spielen, zum Beispiel mit 👂 Zuhören. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen.</p>
+    <h2 class="group">🔇 Ohne Ton</h2>
+    <div class="skills" id="silentSkills"></div>
+    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: 🔊 Diese Spiele sprechen, bitte den Ton anmachen; bei 🎤 antwortet das Kind auch durch Sprechen. 🔇 Diese Spiele gehen ganz ohne Ton und ohne Mikrofon (zum Beispiel unterwegs). Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). 🔊 liest die Spiele vor. Am Anfang am besten zusammen spielen, zum Beispiel mit 👂 Zuhören. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen.</p>
   </section>
 
   <section id="play" class="games" hidden>
@@ -102,6 +115,7 @@ const $ = (id) => document.getElementById(id);
 let ctx, current = null, promptAudio = null, questionAudio = null, helpAudio = null, choiceAudio = null, skill = "", rightCount = 0;
 // Short sentences of the games ("Tipp drauf!" …), loaded once per page.
 let cues = {}, cuesLoading = null;
+const skillInfo = {}; // skill id -> {silent, speak} from /api/game/skills
 function loadCues() {
   if (!cuesLoading) cuesLoading = api("/api/game/cues").then((c) => { cues = c; }).catch(() => { cuesLoading = null; });
   return cuesLoading;
@@ -243,7 +257,7 @@ function dots(count, of) {
 
 async function next(fresh) {
   let data;
-  $("err").textContent = ""; $("retry").hidden = true; $("again").hidden = false;
+  $("err").textContent = ""; $("retry").hidden = true; $("again").hidden = !!(skillInfo[skill] && skillInfo[skill].silent);
   try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}${hasMic() ? "" : "mic=0&"}skill=${encodeURIComponent(skill)}`); } catch (e) {
     // No network or a restarted server: never leave the child with only red text.
     $("err").textContent = e.message;
@@ -267,7 +281,19 @@ async function next(fresh) {
   promptCut = false;
   const v = $("visual");
   v.innerHTML = "";
-  if (current.clock) v.appendChild(clockSVG(current.clock.hour, current.clock.minute));
+  const silent = !!current.silent;
+  $("prompt").hidden = silent; $("again").hidden = silent;
+  if (silent) { // the picture and an empty frame: what belongs in it?
+    const row = document.createElement("div");
+    row.className = "silent-row";
+    const b = document.createElement("div");
+    b.className = "big" + (current.shadow ? " shadow" : "");
+    b.id = "silentBig";
+    b.textContent = current.big;
+    row.appendChild(b);
+    if (!current.shadow) { const f = document.createElement("div"); f.className = "frame"; f.id = "frame"; row.appendChild(f); }
+    v.appendChild(row);
+  } else if (current.clock) v.appendChild(clockSVG(current.clock.hour, current.clock.minute));
   else if (current.count) v.appendChild(countGrid(current.count));
   else if (current.big) { const b = document.createElement("div"); b.className = "big"; b.textContent = current.big; v.appendChild(b); }
   $("prompt").textContent = current.prompt;
@@ -280,7 +306,7 @@ async function next(fresh) {
   // Repeating: no help button; "👍 Gesagt" is a small button for a parent who heard it.
   if (current.parentConfirm) { $("help").hidden = true; $("choices").hidden = false; }
   $("choices").classList.toggle("parent", !!current.parentConfirm);
-  $("say").hidden = !hasMic();
+  $("say").hidden = !hasMic() || silent;
   const box = $("choices");
   box.innerHTML = "";
   box.classList.add("locked", "waiting"); // first listen, then choose
@@ -298,6 +324,14 @@ async function next(fresh) {
     if (!c.scene) { const l = document.createElement("span"); l.className = "l"; l.textContent = c.label; b.appendChild(l); }
     b.onclick = () => choose(c.id, b);
     box.appendChild(b);
+  }
+  if (silent) { // nothing is spoken: tap right away; the first time the answer glows (a demo)
+    $("howto").hidden = true; $("explain").hidden = true; $("help").hidden = true;
+    box.classList.remove("locked", "waiting"); $("visual").classList.remove("locked");
+    const demo = data.demo && [...box.children].find((b) => b.dataset.id === data.demo);
+    if (demo) demo.classList.add("hint");
+    promptPlaying = false;
+    return;
   }
   const key = current.key;
   promptPlaying = true;
@@ -496,6 +530,7 @@ async function showResult(res) {
 async function showResultInner(res) {
   const box = $("choices");
   $("heard").textContent = "";
+  for (const b of box.children) b.classList.remove("hint"); // the demo's glow
   for (const b of box.children) {
     if (b.dataset.id === res.answer) b.classList.add("right");
     else b.classList.add("dim");
@@ -503,8 +538,9 @@ async function showResultInner(res) {
   if (res.correct) {
     rightCount++;
     celebrate();
+    fillFrame(res.answer);
     for (const c of res.clips) await play(c);
-    await sleep(600);
+    await sleep(current.silent ? 1400 : 600); // silent: time to see the filled frame
     $("star").hidden = true;
     next(false);
     return;
@@ -513,7 +549,7 @@ async function showResultInner(res) {
   for (const c of res.clips) await play(c);
   const right = [...box.children].find((b) => b.dataset.id === res.answer);
   right.classList.add("hint"); // glows until it is tapped
-  play(cues.tap);
+  if (!current.silent) play(cues.tap);
   await new Promise((resolve) => {
     for (const b of box.children) b.onclick = null;
     right.onclick = resolve;
@@ -524,10 +560,20 @@ async function showResultInner(res) {
   right.classList.remove("hint");
   stopAudio();
   celebrate();
+  fillFrame(res.answer);
   await play(res.after);
-  await sleep(500);
+  await sleep(current.silent ? 1400 : 500);
   $("star").hidden = true;
   next(false);
+}
+
+// fillFrame puts the right picture into the empty frame, or colors the shadow.
+function fillFrame(id) {
+  if (!current || !current.silent) return;
+  const big = $("silentBig"), frame = $("frame");
+  if (big) big.classList.remove("shadow");
+  const c = current.choices.find((x) => x.id === id);
+  if (frame && c) { frame.textContent = c.emoji; frame.classList.add("filled"); }
 }
 
 function celebrate() {
@@ -541,8 +587,9 @@ function finish() {
   $("stars").textContent = "⭐".repeat(Math.max(1, rightCount)); // only what went well
   dots(0, 0);
   $("explain").hidden = true;
+  if (skillInfo[skill] && skillInfo[skill].silent) $("again").hidden = true;
   $("more").classList.add("hint");
-  play(cues.end);
+  if (!(skillInfo[skill] && skillInfo[skill].silent)) play(cues.end);
 }
 
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
@@ -560,13 +607,13 @@ window.feedbackOpened = () => {
 // What the feedback button sends along: the current task.
 window.feedbackContext = () => ({
   skill,
-  task: current ? { key: current.key, prompt: current.prompt, choices: current.choices.map((c) => c.label) } : null,
+  task: current ? { key: current.key, prompt: current.prompt, big: current.big, choices: current.choices.map((c) => c.label) } : null,
   screen: !$("play").hidden ? "Aufgabe" : !$("end").hidden ? "Ende der Runde" : "Auswahl",
   heard: $("heard").textContent,
 });
 $("again").onclick = async () => {
   audioCtx();
-  if (listening || !current || $("play").hidden) return;
+  if (listening || !current || $("play").hidden || current.silent) return;
   stopAudio();
   const key = current.key;
   const whole = await play(promptCut ? promptAudio : questionAudio || promptAudio);
@@ -587,7 +634,7 @@ $("readPick").onclick = async () => {
     if (!pickerCues) pickerCues = await api("/api/game/picker-cues").catch(() => null);
     if (!pickerCues || gen !== playGen || $("pick").hidden) return; // stopped, or a game was chosen
     if (pickerCues.pick && !(await play(pickerCues.pick))) return; // without the question: just the names
-    for (const b of $("skills").children) {
+    for (const b of document.querySelectorAll("#pick .topic")) {
       if ($("pick").hidden) return; // a game was chosen
       const audio = pickerCues["skill:" + b.dataset.skill];
       if (!audio) continue; // its voice failed: go on with the next game
@@ -605,15 +652,21 @@ $("readPick").onclick = async () => {
     if (!me.approved) { location.href = "/"; return; }
   } catch { location.href = "/"; return; }
   const skills = await api("/api/game/skills").catch(() => []);
-  const box = $("skills");
   const all = [{ id: "", emoji: "🎲", label: "Alles gemischt" }, ...skills]; // the label as mixedLabel in gameplay.go
   for (const s of all) {
+    skillInfo[s.id] = s;
+    const box = s.silent ? $("silentSkills") : $("skills");
     const b = document.createElement("button");
     b.className = "topic";
     b.dataset.skill = s.id;
     b.innerHTML = `<span class="topic-emoji"></span><span class="topic-label"></span>`;
     b.querySelector(".topic-emoji").textContent = s.emoji;
     b.querySelector(".topic-label").textContent = s.label;
+    const badge = document.createElement("span"); // which games need sound or a microphone
+    badge.className = "badge";
+    badge.textContent = s.silent ? "🔇" : s.speak || s.id === "" ? "🎤" : "🔊"; // mixed rounds also ask to speak
+    badge.title = s.silent ? "Ohne Ton" : s.speak ? "Mit Ton, Antwort durch Sprechen" : "Mit Ton";
+    b.appendChild(badge);
     b.onclick = () => { audioCtx(); stopAudio(); skill = s.id; rightCount = 0; loadCues(); next(true); };
     box.appendChild(b);
   }

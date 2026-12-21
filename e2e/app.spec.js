@@ -204,7 +204,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await kid.evaluate(() => {
     window.__glowed = new Set();
     new MutationObserver((ms) => ms.forEach((m) => m.target.classList.contains("hint") && window.__glowed.add(m.target.dataset.skill)))
-      .observe(document.getElementById("skills"), { subtree: true, attributes: true, attributeFilter: ["class"] });
+      .observe(document.getElementById("pick"), { subtree: true, attributes: true, attributeFilter: ["class"] });
   });
   await kid.click("#readPick");
   await expect(async () => {
@@ -242,6 +242,35 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
   await expect(kid.locator("#stars")).toContainText("⭐");
   await expect(kid.locator("#more")).toHaveClass(/hint/); // what to tap next glows
+
+  // Games without sound: marked on the picker, nothing spoken, no microphone button.
+  await kid.goto("/games.html");
+  await expect(kid.locator("#silentSkills .topic", { hasText: "Schatten" }).locator(".badge")).toHaveText("🔇");
+  await expect(kid.locator("#skills .topic", { hasText: "Was ist das?" }).locator(".badge")).toHaveText("🎤");
+  await expect(kid.locator("#skills .topic", { hasText: "Uhr" }).locator(".badge")).toHaveText("🔊");
+  await kid.locator(".topic", { hasText: "Schatten" }).click();
+  await expect(kid.locator(".big.shadow")).toBeVisible();
+  await expect(kid.locator("#say")).toBeHidden();
+  await expect(kid.locator("#again")).toBeHidden();
+  await expect(kid.locator("#prompt")).toBeHidden();
+  // The first time, the answer glows (a demo); tapping it colors the shadow.
+  await kid.locator(".gchoice.hint").click();
+  await expect(kid.locator("#silentBig")).not.toHaveClass(/shadow/);
+  await expect(kid.locator(".gchoice.right")).toHaveCount(0, { timeout: 10_000 });
+  for (let i = 0; i < 9 && !(await kid.locator("#end").isVisible()); i++) {
+    await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });
+    const first = kid.locator(".gchoice").first();
+    await first.click();
+    await expect(kid.locator(".gchoice.right")).toHaveCount(1);
+    if (!(await first.evaluate((el) => el.classList.contains("right")))) {
+      await expect(kid.locator(".gchoice.right")).toHaveClass(/hint/, { timeout: 10_000 }); // no sound: it only glows
+      await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });
+      await kid.locator(".gchoice.right").click();
+    }
+    await kid.waitForFunction(() => !document.getElementById("end").hidden || !document.querySelector(".gchoice.right"), null, { timeout: 10_000 });
+  }
+  await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
+  await expect(kid.locator("#again")).toBeHidden();
 
   // Naming: say the word; the written words are a help.
   await kid.goto("/games.html");

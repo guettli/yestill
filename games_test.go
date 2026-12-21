@@ -623,7 +623,7 @@ func TestRepeatOK(t *testing.T) {
 
 func TestEveryGameExplainsItself(t *testing.T) {
 	for _, s := range gameSkills {
-		if gameIntro[s.ID] == "" {
+		if gameIntro[s.ID] == "" && !s.Silent { // silent games show the answer once instead
 			t.Errorf("skill %s has no intro", s.ID)
 		}
 	}
@@ -920,5 +920,91 @@ func TestHelpOrderMatchesButtons(t *testing.T) {
 	}
 	if len(first) < 4 { // the right answer is not always the first button
 		t.Errorf("order never changes: %v", first)
+	}
+}
+
+// Silent games: every picture differs (two "same" pictures would make "Gleiches finden" unfair),
+// nothing is spoken, and they never come up in a mixed round.
+func TestSilentGames(t *testing.T) {
+	for name, pool := range map[string][]noun{"namingNouns": namingNouns, "shadowNouns": shadowNouns} {
+		seen := map[string]string{}
+		for _, n := range pool {
+			if w, ok := seen[n.Emoji]; ok {
+				t.Errorf("%s: %s and %s share %s", name, w, n.Word, n.Emoji)
+			}
+			seen[n.Emoji] = n.Word
+		}
+	}
+	for i := 0; i < 50; i++ {
+		for _, key := range []string{"farbe:1:rot:Apfel", "farbe:2:blau:Wal"} {
+			task, _ := buildTask(key, time.Now())
+			for _, c := range task.Choices[1:] {
+				for color, things := range colorThings {
+					for _, x := range things {
+						if x.Word == c.ID && (color == "rot" || color == "orange") && strings.HasPrefix(key, "farbe:1:rot") {
+							t.Errorf("%s: %s is %s", key, c.ID, color)
+						}
+						if x.Word == c.ID && (color == "blau" || color == "lila") && strings.Contains(key, "blau") {
+							t.Errorf("%s: %s is %s", key, c.ID, color)
+						}
+					}
+				}
+			}
+		}
+	}
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	h := a.routes()
+	rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?new=1&skill=schatten", nil), c)
+	var n map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &n)
+	task := n["task"].(map[string]any)
+	if n["audio"] != nil || n["howto"] != nil || task["silent"] != true || task["shadow"] != true || n["demo"] == nil {
+		t.Fatalf("first silent task: %s", rec.Body)
+	}
+	rec = do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(`{"key":"`+task["key"].(string)+`","choice":"`+n["demo"].(string)+`"}`)), c)
+	var res map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	if res["correct"] != true || len(res["clips"].([]any)) != 0 || res["after"] != nil {
+		t.Fatalf("silent answer: %s", rec.Body)
+	}
+	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?skill=schatten", nil), c)
+	n = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &n)
+	if n["demo"] != nil {
+		t.Fatalf("the demo is only once per round: %s", rec.Body)
+	}
+	// A wrong tap on the demo is not a miss (a new round: a new card gets the demo again).
+	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?new=1&skill=gleich", nil), c)
+	n = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &n)
+	task = n["task"].(map[string]any)
+	wrong := ""
+	for _, ch := range task["choices"].([]any) {
+		if id := ch.(map[string]any)["id"].(string); id != n["demo"] {
+			wrong = id
+		}
+	}
+	rec = do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(`{"key":"`+task["key"].(string)+`","choice":"`+wrong+`"}`)), c)
+	res = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	if res["correct"] != false || a.games.session(1).lastMiss || a.games.session(1).missesRow != 0 {
+		t.Fatalf("wrong tap on the demo: %s, lastMiss %v", rec.Body, a.games.session(1).lastMiss)
+	}
+	if cards, _ := a.db.gameCards(1); func() bool {
+		for _, c := range cards {
+			if c.Key == task["key"] {
+				return true
+			}
+		}
+		return false
+	}() {
+		t.Fatal("a wrong tap on the demo is not recorded")
+	}
+	sess := &gameSession{}
+	for i := 0; i < 200; i++ {
+		if s, _, _, _ := parseCardKey(chooseNext(sess, nil, time.Now(), "", false)); skillByID(s).Silent {
+			t.Fatalf("silent game %s in a mixed round", s)
+		}
 	}
 }
