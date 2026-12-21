@@ -52,6 +52,9 @@ type gameTask struct {
 	SpeakOnly bool `json:"speakOnly,omitempty"`
 	// ParentConfirm: the only button is a small "👍 Gesagt" for a parent (repeating sentences).
 	ParentConfirm bool `json:"parentConfirm,omitempty"`
+	// Silent tasks are shown, not spoken (see games_silent.go). Shadow: Big as a black silhouette.
+	Silent bool `json:"silent,omitempty"`
+	Shadow bool `json:"shadow,omitempty"`
 	// Question is the part of a long prompt that 🔁 repeats (stories).
 	Question string       `json:"question,omitempty"`
 	Choices  []gameChoice `json:"choices"`
@@ -78,6 +81,8 @@ type gameSkill struct {
 	// Reading skills have written answers only (weekdays, clock). Mixed rounds start them only
 	// after the child knows a few picture tasks, and never as the easy task after a miss.
 	Reading bool
+	// Silent skills need no sound and no microphone: nothing is spoken. Not in mixed rounds.
+	Silent bool
 	// ready, if set, says whether a new item may be offered yet (e.g. only categories the child
 	// already knows).
 	ready func(level int, item string, cards []gameCard) bool

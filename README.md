@@ -49,6 +49,20 @@ Kurze Aufgaben mit Bildern zum Antippen oder Sagen („🎤 Sag es!“), in Rund
 | 🦜 Nachsprechen | „Sag mir nach: Der Hund bellt.“ – zwei, drei, dann vier bis fünf Wörter; kleine Wörter (der, ein, mit) zählen nicht, die App sagt den Satz immer ganz vor |
 | 🗣️ Was ist das? | Bild benennen: das Kind **sagt** das Wort (Stufe 2: „Was sagt die Kuh?“); geschriebene Wörter nur als Hilfe |
 
+**🔇 Ohne Ton** (unterwegs, im Wartezimmer): nichts wird gesagt, kein Mikrofon. Oben ein Bild und
+daneben ein leerer Rahmen; das Kind tippt, was hineingehört. Beim ersten Mal in einer Runde leuchtet
+die Antwort (zählt als „mit Hilfe“). Diese Spiele kommen nicht in „🎲 Alles gemischt“ und stehen im
+Bericht in einer eigenen Spalte.
+
+| Bereich | Beispiel |
+|---|---|
+| 🔍 Gleiches finden | Ein Bild, darunter drei (Stufe 2: vier) Bilder: das gleiche antippen |
+| 👤 Schatten | Ein schwarzer Umriss: zu welchem Bild gehört er? Danach wird er bunt |
+| 🎨 Farben finden | 🔴 und Apfel, Banane, Gurke: was ist rot? (Stufe 2 auch orange und lila) |
+
+Auf der Spielauswahl zeigt jedes Spiel, was es braucht: 🔇 ohne Ton, 🔊 mit Ton, 🎤 mit Ton und
+Sprechen.
+
 - **Wiederholung wie bei Anki:** Jede Aufgabe hat pro Kind eine Lernbox. Gelöst → kommt viel
   später wieder (1, 3, 7, 21, 60, 180 Tage). Nicht gelöst → bald wieder. Neue Stufen öffnen
   sich, wenn die leichtere sicher sitzt.
