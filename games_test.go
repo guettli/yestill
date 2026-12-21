@@ -974,6 +974,23 @@ func TestSilentGames(t *testing.T) {
 	if n["demo"] != nil {
 		t.Fatalf("the demo is only once per round: %s", rec.Body)
 	}
+	// A wrong tap on the demo is not a miss (a new round: a new card gets the demo again).
+	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next?new=1&skill=gleich", nil), c)
+	n = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &n)
+	task = n["task"].(map[string]any)
+	wrong := ""
+	for _, ch := range task["choices"].([]any) {
+		if id := ch.(map[string]any)["id"].(string); id != n["demo"] {
+			wrong = id
+		}
+	}
+	rec = do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(`{"key":"`+task["key"].(string)+`","choice":"`+wrong+`"}`)), c)
+	res = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	if res["correct"] != false || a.games.session(1).lastMiss || a.games.session(1).missesRow != 0 {
+		t.Fatalf("wrong tap on the demo: %s, lastMiss %v", rec.Body, a.games.session(1).lastMiss)
+	}
 	sess := &gameSession{}
 	for i := 0; i < 200; i++ {
 		if s, _, _, _ := parseCardKey(chooseNext(sess, nil, time.Now(), "", false)); skillByID(s).Silent {

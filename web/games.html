@@ -51,7 +51,8 @@
   .frame { width: min(26vw, 150px); height: min(26vw, 150px); border: 5px dashed var(--border); border-radius: 24px;
     display: flex; align-items: center; justify-content: center; font-size: min(20vw, 110px); line-height: 1; }
   .frame.filled { border-style: solid; border-color: var(--accent); }
-  .big.shadow { filter: brightness(0); }
+  /* Grey, not black: also visible on the dark background (dark mode). */
+  .big.shadow { filter: brightness(0) invert(.45); }
   .big { transition: filter .8s; }
   .skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: 100%; max-width: 520px; }
   .stars { font-size: 3rem; letter-spacing: .1em; text-align: center; }
@@ -256,7 +257,7 @@ function dots(count, of) {
 
 async function next(fresh) {
   let data;
-  $("err").textContent = ""; $("retry").hidden = true; $("again").hidden = false;
+  $("err").textContent = ""; $("retry").hidden = true; $("again").hidden = !!(skillInfo[skill] && skillInfo[skill].silent);
   try { data = await api(`/api/game/next?${fresh ? "new=1&" : ""}${hasMic() ? "" : "mic=0&"}skill=${encodeURIComponent(skill)}`); } catch (e) {
     // No network or a restarted server: never leave the child with only red text.
     $("err").textContent = e.message;
@@ -586,6 +587,7 @@ function finish() {
   $("stars").textContent = "⭐".repeat(Math.max(1, rightCount)); // only what went well
   dots(0, 0);
   $("explain").hidden = true;
+  if (skillInfo[skill] && skillInfo[skill].silent) $("again").hidden = true;
   $("more").classList.add("hint");
   if (!(skillInfo[skill] && skillInfo[skill].silent)) play(cues.end);
 }
@@ -662,7 +664,7 @@ $("readPick").onclick = async () => {
     b.querySelector(".topic-label").textContent = s.label;
     const badge = document.createElement("span"); // which games need sound or a microphone
     badge.className = "badge";
-    badge.textContent = s.silent ? "🔇" : s.speak ? "🎤" : "🔊";
+    badge.textContent = s.silent ? "🔇" : s.speak || s.id === "" ? "🎤" : "🔊"; // mixed rounds also ask to speak
     badge.title = s.silent ? "Ohne Ton" : s.speak ? "Mit Ton, Antwort durch Sprechen" : "Mit Ton";
     b.appendChild(badge);
     b.onclick = () => { audioCtx(); stopAudio(); skill = s.id; rightCount = 0; loadCues(); next(true); };

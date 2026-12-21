@@ -267,9 +267,10 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
       await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 });
       await kid.locator(".gchoice.right").click();
     }
-    await expect(kid.locator(".gchoice.right")).toHaveCount(0, { timeout: 10_000 }).catch(() => {});
+    await kid.waitForFunction(() => !document.getElementById("end").hidden || !document.querySelector(".gchoice.right"), null, { timeout: 10_000 });
   }
   await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
+  await expect(kid.locator("#again")).toBeHidden();
 
   // Naming: say the word; the written words are a help.
   await kid.goto("/games.html");

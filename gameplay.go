@@ -191,7 +191,15 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string,
 			easy = skills
 		}
 		s := easy[rand.IntN(len(easy))]
-		items := s.items(1)
+		var items []string
+		for _, it := range s.items(1) {
+			if !recent(cardKey(s.ID, 1, it)) { // not the task just missed
+				items = append(items, it)
+			}
+		}
+		if len(items) == 0 {
+			items = s.items(1)
+		}
 		return cardKey(s.ID, 1, items[rand.IntN(len(items))])
 	}
 
@@ -378,8 +386,17 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	}
 	if t.Silent {
 		// Nothing is spoken. The first task of the game in this round shows the answer glowing.
-		demo := !sess.explained["demo:"+t.Skill]
-		sess.explained["demo:"+t.Skill] = true
+		// Only for a new card: a due card is a real test, its schedule must not move.
+		isNew := true
+		for _, c := range cards {
+			if c.Key == t.Key {
+				isNew = false
+			}
+		}
+		demo := isNew && !sess.explained["demo:"+t.Skill]
+		if demo {
+			sess.explained["demo:"+t.Skill] = true
+		}
 		sess.demoKey = ""
 		out := map[string]any{"task": t, "count": count, "of": gameSessionLength}
 		if demo {
@@ -524,7 +541,10 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	// A speak-only task solved by tapping the help is "helped": friendly, but not yet solved,
 	// so it comes back soon to be said.
 	helped := t.SpeakOnly && !spoken && correct
-	if t.Silent && sess.demoKey == t.Key && correct { // the answer was shown glowing
+	// A silent task with its answer shown glowing (demo) is not a test: helped, never a miss. A
+	// wrong tap still gets the right picture glowing, like any miss.
+	demo := t.Silent && sess.demoKey == t.Key
+	if demo {
 		helped = true
 	}
 	if t.repeat && heard == "" {
@@ -532,9 +552,9 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	}
 	reward := sess.reward
 	sess.current = nil
-	sess.lastMiss = !correct
+	sess.lastMiss = !correct && !demo
 	sess.count++
-	if correct {
+	if correct || demo {
 		sess.missesRow = 0
 	} else {
 		sess.missesRow++

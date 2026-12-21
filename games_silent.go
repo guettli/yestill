@@ -24,16 +24,16 @@ var colorThings = map[string][]noun{
 	"rot":    {{"Apfel", "🍎", "der"}, {"Erdbeere", "🍓", "die"}, {"Feuerwehrauto", "🚒", "das"}},
 	"gelb":   {{"Banane", "🍌", "die"}, {"Sonnenblume", "🌻", "die"}, {"Zitrone", "🍋", "die"}},
 	"grün":   {{"Gurke", "🥒", "die"}, {"Frosch", "🐸", "der"}, {"Kleeblatt", "🍀", "das"}},
-	"blau":   {{"Heidelbeeren", "🫐", "die"}, {"Wal", "🐳", "der"}, {"Tropfen", "💧", "der"}},
+	"blau":   {{"Wal", "🐳", "der"}, {"Tropfen", "💧", "der"}, {"Jeans", "👖", "die"}},
 	"orange": {{"Orange", "🍊", "die"}, {"Karotte", "🥕", "die"}, {"Kürbis", "🎃", "der"}},
-	"lila":   {{"Trauben", "🍇", "die"}, {"Aubergine", "🍆", "die"}},
+	"lila":   {{"Aubergine", "🍆", "die"}, {"Herz", "💜", "das"}},
 }
 
 // colorLevels: the four clear colors first; orange and lila (close to rot and blau) later.
 var colorLevels = [][]string{{"rot", "gelb", "grün", "blau"}, {"rot", "gelb", "grün", "blau", "orange", "lila"}}
 
 // confusable colors are never offered together.
-var confusable = map[string]string{"rot": "orange", "orange": "rot", "blau": "lila", "lila": "blau"}
+var confusable = map[string][]string{"rot": {"orange"}, "orange": {"rot", "gelb"}, "gelb": {"orange"}, "blau": {"lila"}, "lila": {"blau"}}
 
 func colorEmoji(name string) string {
 	for _, c := range colors {
@@ -104,7 +104,7 @@ func init() {
 				n := nounIn(colorThings[color], word)
 				var others []string
 				for _, c := range colorLevels[level-1] {
-					if c != color && c != confusable[color] {
+					if c != color && !contains(confusable[color], c) {
 						others = append(others, c)
 					}
 				}
@@ -114,8 +114,9 @@ func init() {
 					x := colorThings[c][rand.IntN(len(colorThings[c]))]
 					cs = append(cs, gameChoice{ID: x.Word, Label: x.Word, Emoji: x.Emoji})
 				}
+				the := strings.ToUpper(n.Article[:1]) + n.Article[1:] + " " + n.Word
 				return gameTask{Prompt: "Was ist " + color + "?", Big: colorEmoji(color), Silent: true, Choices: cs,
-					minChoices: len(cs), answer: n.Word, said: strings.ToUpper(n.Article[:1]) + n.Article[1:] + " " + n.Word + " ist " + color + "."}
+					minChoices: len(cs), answer: n.Word, said: the + " ist " + color + "."}
 			},
 		},
 	)
