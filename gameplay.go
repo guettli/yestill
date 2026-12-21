@@ -575,7 +575,10 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	case correct:
 		outcome = answerRight
 	}
-	if err := a.db.recordAnswer(u.ID, *t, logged, outcome, reward, time.Now()); err != nil {
+	if demo && !correct {
+		// A wrong tap while the answer glowed: neither solved nor missed, so not recorded (the
+		// card stays new).
+	} else if err := a.db.recordAnswer(u.ID, *t, logged, outcome, reward, time.Now()); err != nil {
 		log.Printf("game: %v", err)
 	}
 	if t.Silent { // nothing to say: the page shows a star, or the right picture glowing

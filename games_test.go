@@ -991,6 +991,16 @@ func TestSilentGames(t *testing.T) {
 	if res["correct"] != false || a.games.session(1).lastMiss || a.games.session(1).missesRow != 0 {
 		t.Fatalf("wrong tap on the demo: %s, lastMiss %v", rec.Body, a.games.session(1).lastMiss)
 	}
+	if cards, _ := a.db.gameCards(1); func() bool {
+		for _, c := range cards {
+			if c.Key == task["key"] {
+				return true
+			}
+		}
+		return false
+	}() {
+		t.Fatal("a wrong tap on the demo is not recorded")
+	}
 	sess := &gameSession{}
 	for i := 0; i < 200; i++ {
 		if s, _, _, _ := parseCardKey(chooseNext(sess, nil, time.Now(), "", false)); skillByID(s).Silent {
