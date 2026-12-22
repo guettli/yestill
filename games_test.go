@@ -247,6 +247,20 @@ func TestMatchSpokenChoice(t *testing.T) {
 	if got, _ := matchSpokenChoice("Hunde", animals); got != "Hund" {
 		t.Errorf("plural: %q", got)
 	}
+	// "1" is not "11" (repeated letters fold, digits don't).
+	for heard, want := range map[string]string{"1 Uhr": "ein Uhr", "Es ist 11 Uhr": "elf Uhr", "elf": "elf Uhr"} {
+		if got, _ := matchSpokenChoice(heard, []gameChoice{{ID: "ein Uhr", Label: "ein Uhr"}, {ID: "elf Uhr", Label: "elf Uhr"}}); got != want {
+			t.Errorf("%q: %q, want %q", heard, got, want)
+		}
+	}
+	for heard, want := range map[string]string{"halb 1": "halb eins", "halb 11": "halb elf"} {
+		if got, _ := matchSpokenChoice(heard, []gameChoice{{ID: "halb eins", Label: "halb eins"}, {ID: "halb elf", Label: "halb elf"}}); got != want {
+			t.Errorf("%q: %q, want %q", heard, got, want)
+		}
+	}
+	if got, _ := matchSpokenChoice("11 Uhr", []gameChoice{{ID: "ein Uhr", Label: "ein Uhr"}, {ID: "zwei Uhr", Label: "zwei Uhr"}}); got != "" {
+		t.Errorf("11 Uhr taken as %q", got)
+	}
 	// One o'clock as "eins"; a half or quarter hour is not the full hour.
 	hours := []gameChoice{{ID: "ein Uhr", Label: "ein Uhr"}, {ID: "zwei Uhr", Label: "zwei Uhr"}}
 	for heard, want := range map[string]string{
@@ -285,6 +299,14 @@ func TestClockQuartersInSouthernWords(t *testing.T) {
 			if got, _ := matchSpokenChoice(heard, twelve.Choices); got != want {
 				t.Errorf("12: %q: %q, want %q", heard, got, want)
 			}
+		}
+		// "viertel 1" is 12:15, not 10:15 ("viertel 11").
+		ten := uhr.make(3, "10", time.Now())
+		if got, _ := matchSpokenChoice("viertel 1", ten.Choices); got == "Viertel nach zehn" {
+			t.Errorf("viertel 1 taken as 10:15")
+		}
+		if got, _ := matchSpokenChoice("viertel 11", ten.Choices); got != "Viertel nach zehn" {
+			t.Errorf("viertel 11: %q", got)
 		}
 		// "Viertel nach drei" (3:15) is not "viertel drei" (2:15).
 		for _, c := range task.Choices {
