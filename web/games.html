@@ -31,7 +31,7 @@
   .gchoices.locked .gchoice, #visual.locked .count-item { pointer-events: none; }
   /* Not tappable yet (the question is still read): a bit pale, so an early tap is not a surprise. */
   .gchoices.waiting .gchoice:not(.hint) { opacity: .7; }
-  #choices.hint, #visual.hint { animation: none; } /* only their buttons glow */
+  #choices.hint, #visual.hint, #words.hint { animation: none; } /* only their buttons glow */
   .say { font-size: 1.4rem; padding: 12px 26px; border-radius: 20px; }
   .say.big-say { font-size: 2rem; padding: 18px 36px; background: var(--accent); color: #fff; border: none; }
   .help { font-size: 1.1rem; padding: 8px 18px; border-radius: 16px; opacity: .8; }
@@ -72,7 +72,7 @@
   .celebrate { animation: pop .6s ease-out; }
   .howto { font-size: 1.15rem; text-align: center; max-width: 560px; padding: 8px 14px; border-radius: 14px; background: var(--card); border: 2px dashed var(--border); }
   /* While the instruction is spoken, what to press glows (it does not move under the finger). */
-  .hint, .hint .gchoice, .hint .count-item { animation: glow 1s ease-in-out infinite; }
+  .hint, .hint .gchoice, .hint .count-item, .words.hint button { animation: glow 1s ease-in-out infinite; }
   @keyframes glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(47,158,68,0); } 50% { box-shadow: 0 0 0 10px rgba(47,158,68,.45); } }
   @media (prefers-reduced-motion: reduce) { .hint { animation: none; outline: 4px solid var(--accent); outline-offset: 4px; } }
   @keyframes pop { 0% { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
@@ -630,6 +630,7 @@ async function endCue(withWords) {
   const tap = wordTap;
   if (!(await play(cues.end)) || !withWords || tap !== wordTap) return; // a tap or "more" came first
   $("words").classList.add("hint");
+  $("words").scrollIntoView({ block: "nearest", behavior: "smooth" }); // a phone: the pictures may be below
   await play(cues.words);
   $("words").classList.remove("hint");
 }

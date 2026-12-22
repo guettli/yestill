@@ -886,7 +886,7 @@ func TestGameNextReadsWrittenAnswersAndCues(t *testing.T) {
 	rec = do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/cues", nil), c)
 	var cues map[string]string
 	_ = json.Unmarshal(rec.Body.Bytes(), &cues)
-	for _, k := range []string{"tap", "notHeard", "end"} {
+	for _, k := range []string{"tap", "notHeard", "end", "words"} {
 		if cues[k] == "" {
 			t.Errorf("cue %s missing: %s", k, rec.Body)
 		}
