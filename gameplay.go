@@ -139,6 +139,7 @@ type gameSession struct {
 	explained  map[string]bool // instructions already spoken in this round
 	targets    map[string]bool // card keys of the child's target words (naming, listening): introduced first
 	demoKey    string          // a silent task shown with its answer glowing (counts as helped)
+	words      []string        // picture words of this round (listening, naming), for the end screen
 }
 
 // chooseNext picks the next card: after a miss something the child knows well; otherwise due
@@ -340,7 +341,7 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	a.games.mu.Lock()
 	if r.URL.Query().Get("new") == "1" {
 		sess.count, sess.lastMiss, sess.missesRow, sess.recent, sess.speakCount = 0, false, 0, nil, 0
-		sess.explained = nil
+		sess.explained, sess.words = nil, nil
 	}
 	sess.targets = targetCardKeys(u.TargetWords)
 	only := r.URL.Query().Get("skill")
@@ -348,8 +349,9 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	noSpeak := r.URL.Query().Get("mic") == "0" || only == "" && sess.speakCount >= 2
 	// A round ends after its tasks, or early after three misses in a row (stop while it's fun).
 	if sess.count >= gameSessionLength || sess.missesRow >= 3 {
+		words := append([]string{}, sess.words...)
 		a.games.mu.Unlock()
-		writeJSON(w, map[string]any{"done": true})
+		writeJSON(w, map[string]any{"done": true, "words": a.roundWords(r, u, words)})
 		return
 	}
 	sess.reward = false
@@ -485,6 +487,45 @@ func (a *app) gamePickerCues(w http.ResponseWriter, r *http.Request, u *user) {
 	writeJSON(w, out)
 }
 
+// roundWord is the picture word of a listening or naming task ("Ball"), else "". Silent games
+// have no sound, so no words.
+func roundWord(t gameTask) string {
+	skill, level, item, ok := parseCardKey(t.Key)
+	if !ok || level != 1 || skill != "hoeren" && skill != "benennen" {
+		return ""
+	}
+	for _, n := range namingNouns {
+		if n.Word == item {
+			return item
+		}
+	}
+	return ""
+}
+
+type roundWordOut struct {
+	Word  string `json:"word"`
+	Emoji string `json:"emoji"`
+	Audio string `json:"audio"` // "der Ball"
+}
+
+// roundWords are the end screen's pictures: tapping one says the word with its article.
+func (a *app) roundWords(r *http.Request, u *user, words []string) []roundWordOut {
+	voice := localeFor(u.Lang).voice(u.Tempo)
+	out := make([]roundWordOut, len(words))
+	var wg sync.WaitGroup
+	for i, w := range words {
+		n := nounByWord(w)
+		out[i] = roundWordOut{Word: n.Word, Emoji: n.Emoji}
+		wg.Add(1)
+		go func() { // in parallel: the end screen should not wait for each voice in turn
+			defer wg.Done()
+			out[i].Audio = a.gameSay(r, u, voice, n.Article+" "+n.Word).Audio
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
 // fewerChoices keeps the right answer and n-1 other choices, in the original order.
 func fewerChoices(cs []gameChoice, answer string, n int) []gameChoice {
 	if len(cs) <= n {
@@ -555,6 +596,9 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 		helped = correct // "👍 Gesagt" is always a parent's tap, also without a microphone
 	}
 	reward := sess.reward
+	if w := roundWord(*t); w != "" && !contains(sess.words, w) {
+		sess.words = append(sess.words, w)
+	}
 	sess.current = nil
 	sess.lastMiss = !correct && !demo
 	sess.count++

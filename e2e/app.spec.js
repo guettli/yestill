@@ -242,6 +242,16 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
   await expect(kid.locator("#stars")).toContainText("⭐");
   await expect(kid.locator("#more")).toHaveClass(/hint/); // what to tap next glows
+  await expect(kid.locator("#words")).toBeHidden(); // a clock round has no picture words
+  // The end screen shows the round's picture words (listening, naming): a tap says the word.
+  await kid.goto("/games.html");
+  await kid.route("**/api/game/next**", (r) => r.fulfill({ json: { done: true, words: [
+    { word: "Ball", emoji: "⚽", audio: "" }, { word: "Pferd", emoji: "🐴", audio: "" }] } }));
+  await kid.locator(".topic", { hasText: "Zuhören" }).click();
+  await expect(kid.locator("#words button")).toHaveText(["⚽Ball", "🐴Pferd"]);
+  await kid.locator("#words button", { hasText: "Pferd" }).click();
+  await expect(kid.locator("#words .speaking")).toHaveCount(0);
+  await kid.unroute("**/api/game/next**");
 
   // Games without sound: marked on the picker, nothing spoken, no microphone button.
   await kid.goto("/games.html");

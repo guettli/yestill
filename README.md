@@ -77,6 +77,8 @@ Sprechen.
   App nach der Frage einzeln vor, die Karte leuchtet dabei. In „🎲 Alles gemischt“ kommen Uhr und Wochentage erst, wenn das Kind fünf
   Aufgaben sicher kann. Nach einem Fehler leuchtet die richtige Antwort („Tipp drauf!“), wenn
   „Sag es!“ nichts hört, sagt die App das, und am Ende der Runde sagt sie „Toll gemacht!“.
+- **Am Ende der Runde** stehen die Bilder aus „👂 Zuhören“ und „Was ist das?“ noch einmal da. Ein
+  Tipp sagt das Wort („der Ball“), so oft das Kind will.
 - Im Admin-Bereich zeigt **Spiele** pro Bereich Stufe, gesehene und sicher gelöste Aufgaben.
 
 ## Was die Eltern (Admins) einstellen

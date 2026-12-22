@@ -1088,3 +1088,52 @@ func TestListeningStartsWithTargetWords(t *testing.T) {
 		t.Error("listening cards are not naming cards")
 	}
 }
+
+// The end screen shows the round's picture words; a tap says "der Ball". Silent rounds: none.
+func TestRoundEndWords(t *testing.T) {
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	h := a.routes()
+	play := func(skill string) map[string]any {
+		q := "?new=1&skill=" + skill
+		for i := 0; i < 20; i++ {
+			rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next"+q, nil), c)
+			q = "?skill=" + skill
+			var n map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &n); err != nil {
+				t.Fatalf("next: %s", rec.Body)
+			}
+			if n["done"] == true {
+				return n
+			}
+			task := n["task"].(map[string]any)
+			choice := task["choices"].([]any)[0].(map[string]any)["id"].(string)
+			body, _ := json.Marshal(map[string]string{"key": task["key"].(string), "choice": choice})
+			do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(string(body))), c)
+		}
+		t.Fatal("round did not end")
+		return nil
+	}
+	end := play("hoeren")
+	words, _ := end["words"].([]any)
+	if len(words) == 0 || len(words) > gameSessionLength {
+		t.Fatalf("words: %v", end["words"])
+	}
+	seen := map[string]bool{}
+	for _, x := range words {
+		w := x.(map[string]any)
+		if w["emoji"] == "" || w["audio"] == "" || seen[w["word"].(string)] {
+			t.Errorf("word %v", w)
+		}
+		seen[w["word"].(string)] = true
+	}
+	if end := play("schatten"); len(end["words"].([]any)) != 0 {
+		t.Errorf("silent round: %v", end["words"])
+	}
+	if end := play("uhr"); len(end["words"].([]any)) != 0 {
+		t.Errorf("clock round: %v", end["words"])
+	}
+	if roundWord(gameTask{Key: "benennen:1:Pferd"}) != "Pferd" || roundWord(gameTask{Key: "hoeren:2:rot"}) != "" {
+		t.Error("roundWord")
+	}
+}
