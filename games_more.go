@@ -8,7 +8,7 @@ import (
 
 // More games: counting, opposites and short stories (listening comprehension).
 
-var numberWords = []string{"null", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn"}
+var numberWords = []string{"null", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf"} // up to 12: also the clock
 
 var countThings = []noun{
 	{"Apfel", "🍎", "der"}, {"Marienkäfer", "🐞", "der"}, {"Ente", "🦆", "die"}, {"Ball", "⚽", "der"},

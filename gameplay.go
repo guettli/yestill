@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type gameCard struct {
@@ -831,7 +832,8 @@ func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
 	if heard == "" {
 		return "", false
 	}
-	// "drei viertel vier" is the same as "dreiviertel vier" (quarter to four, in the south).
+	// "drei viertel vier", "3 Viertel 4" or "¾ 4" is "dreiviertel vier" (quarter to four, in the
+	// south). Not rewritten, "3 Viertel" would contain "viertel vier" (quarter past three).
 	heard = threeQuarters.ReplaceAllString(heard, "dreiviertel")
 	found := ""
 	for _, c := range choices {
@@ -852,14 +854,15 @@ func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
 	return found, found != ""
 }
 
-var threeQuarters = regexp.MustCompile(`(?i)\bdrei\s+viertel\b`)
+var threeQuarters = regexp.MustCompile(`(?i)\b(drei|3)\s*viertel\b|\b3/4|¾`)
 
 // notFullHourWords say a time is before or after the full hour ("kurz vor drei", "zehn nach drei").
 var notFullHourWords = []string{"halb", "viertel", "dreiviertel", "vor", "nach", "kurz", "fast", "gleich"}
 
+// notFullHour checks whole words without endings: "der kurze Zeiger" is no "kurz".
 func notFullHour(heard string) bool {
-	for _, w := range notFullHourWords {
-		if saysWord(heard, w) {
+	for _, w := range strings.FieldsFunc(strings.ToLower(heard), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if contains(notFullHourWords, w) {
 			return true
 		}
 	}

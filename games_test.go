@@ -252,7 +252,8 @@ func TestMatchSpokenChoice(t *testing.T) {
 	for heard, want := range map[string]string{
 		"eins": "ein Uhr", "1 Uhr": "ein Uhr", "Es ist ein Uhr.": "ein Uhr", "halb eins": "", "Viertel vor eins": "",
 		"halb drei": "", "eins oder zwei": "", "dreiviertel eins": "", "drei viertel eins": "", "kurz vor eins": "",
-		"fünf nach eins": "", "fast eins": "", "gleich zwei Uhr": "",
+		"fünf nach eins": "", "fast eins": "", "gleich zwei Uhr": "", "3 Viertel eins": "",
+		"Der kurze Zeiger ist auf der eins.": "ein Uhr", "Es ist vorne ein Uhr.": "ein Uhr",
 	} {
 		if got, _ := matchSpokenChoice(heard, hours); got != want {
 			t.Errorf("%q: %q, want %q", heard, got, want)
@@ -268,12 +269,21 @@ func TestClockQuartersInSouthernWords(t *testing.T) {
 		for heard, want := range map[string]string{
 			"viertel drei": "Viertel nach zwei", "Viertel 3": "Viertel nach zwei", "Viertel nach zwei": "Viertel nach zwei",
 			"dreiviertel drei": "Viertel vor drei", "drei viertel drei": "Viertel vor drei", "Dreiviertel 3": "Viertel vor drei",
+			"3 Viertel drei": "Viertel vor drei", "3 Viertel 3": "Viertel vor drei", "3/4 3": "Viertel vor drei", "¾ drei": "Viertel vor drei",
 		} {
 			if !strings.Contains(fmt.Sprint(task.Choices), want) {
 				t.Fatalf("%s not in %v", want, task.Choices)
 			}
 			if got, _ := matchSpokenChoice(heard, task.Choices); got != want {
 				t.Errorf("%q: %q, want %q (choices %v)", heard, got, want, task.Choices)
+			}
+		}
+		// 12 wraps to 1: 12:15 is "viertel eins", 12:45 "dreiviertel eins"; digits up to 12.
+		twelve := uhr.make(3, "12", time.Now())
+		for heard, want := range map[string]string{"viertel eins": "Viertel nach zwölf", "Viertel nach 12": "Viertel nach zwölf",
+			"dreiviertel 1": "Viertel vor eins", "3 Viertel eins": "Viertel vor eins"} {
+			if got, _ := matchSpokenChoice(heard, twelve.Choices); got != want {
+				t.Errorf("12: %q: %q, want %q", heard, got, want)
 			}
 		}
 		// "Viertel nach drei" (3:15) is not "viertel drei" (2:15).
