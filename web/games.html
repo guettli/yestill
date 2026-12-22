@@ -31,7 +31,7 @@
   .gchoices.locked .gchoice, #visual.locked .count-item { pointer-events: none; }
   /* Not tappable yet (the question is still read): a bit pale, so an early tap is not a surprise. */
   .gchoices.waiting .gchoice:not(.hint) { opacity: .7; }
-  #choices.hint, #visual.hint { animation: none; } /* only their buttons glow */
+  #choices.hint, #visual.hint, #words.hint { animation: none; } /* only their buttons glow */
   .say { font-size: 1.4rem; padding: 12px 26px; border-radius: 20px; }
   .say.big-say { font-size: 2rem; padding: 18px 36px; background: var(--accent); color: #fff; border: none; }
   .help { font-size: 1.1rem; padding: 8px 18px; border-radius: 16px; opacity: .8; }
@@ -62,11 +62,17 @@
   .big.shadow { filter: brightness(0) invert(.45); }
   .big { transition: filter .8s; }
   .skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: 100%; max-width: 520px; }
+  /* End screen: the round's pictures; a tap says the word. */
+  .words { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 560px; }
+  .words button { display: flex; flex-direction: column; align-items: center; padding: 8px 12px; min-width: 84px; border-radius: 16px; }
+  .words .em { font-size: 2.6rem; line-height: 1.1; }
+  .words .wd { font-size: 1rem; }
+  .words button.speaking { outline: 4px solid var(--accent); outline-offset: 2px; }
   .stars { font-size: 3rem; letter-spacing: .1em; text-align: center; }
   .celebrate { animation: pop .6s ease-out; }
   .howto { font-size: 1.15rem; text-align: center; max-width: 560px; padding: 8px 14px; border-radius: 14px; background: var(--card); border: 2px dashed var(--border); }
   /* While the instruction is spoken, what to press glows (it does not move under the finger). */
-  .hint, .hint .gchoice, .hint .count-item { animation: glow 1s ease-in-out infinite; }
+  .hint, .hint .gchoice, .hint .count-item, .words.hint button { animation: glow 1s ease-in-out infinite; }
   @keyframes glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(47,158,68,0); } 50% { box-shadow: 0 0 0 10px rgba(47,158,68,.45); } }
   @media (prefers-reduced-motion: reduce) { .hint { animation: none; outline: 4px solid var(--accent); outline-offset: 4px; } }
   @keyframes pop { 0% { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
@@ -110,6 +116,8 @@
       <button class="primary" id="more" style="font-size:1.4rem;padding:14px 24px">🎲 Noch eine Runde</button>
       <a href="/talk.html"><button style="font-size:1.4rem;padding:14px 24px">🎤 Sprechen</button></a>
     </div>
+    <!-- Below the buttons: on a phone, what to tap next stays on the screen. -->
+    <div class="words" id="words" hidden></div>
   </section>
   <p id="err" class="error"></p>
   <button id="retry" class="say" hidden>🔄 Nochmal versuchen</button>
@@ -275,7 +283,7 @@ async function next(fresh) {
     $("retry").onclick = () => { audioCtx(); next(fresh); };
     return;
   }
-  if (data.done) { finish(); return; }
+  if (data.done) { finish(data.words || []); return; }
   current = data.task;
   current.howto = data.howto || "";
   promptAudio = data.audio;
@@ -605,15 +613,53 @@ function celebrate() {
   s.hidden = false; s.classList.remove("celebrate"); void s.offsetWidth; s.classList.add("celebrate");
 }
 
-function finish() {
+function finish(words) {
   releaseWake();
   $("play").hidden = true; $("pick").hidden = true; $("end").hidden = false;
   $("stars").textContent = "⭐".repeat(Math.max(1, rightCount)); // only what went well
+  showWords(words);
   dots(0, 0);
   $("explain").hidden = true;
   if (skillInfo[skill] && skillInfo[skill].silent) $("again").hidden = true;
   $("more").classList.add("hint");
-  if (!(skillInfo[skill] && skillInfo[skill].silent)) play(cues.end);
+  if (!(skillInfo[skill] && skillInfo[skill].silent)) endCue(words.length > 0);
+}
+
+// "Toll gemacht!", then with pictures: "Tipp auf ein Bild …" while the pictures glow.
+async function endCue(withWords) {
+  const tap = wordTap;
+  if (!(await play(cues.end)) || !withWords || tap !== wordTap) return; // a tap or "more" came first
+  $("words").classList.add("hint");
+  $("words").scrollIntoView({ block: "nearest", behavior: "smooth" }); // a phone: the pictures may be below
+  await play(cues.words);
+  $("words").classList.remove("hint");
+}
+
+// The round's pictures (listening and naming games): a tap says the word again ("der Ball").
+let wordTap = 0;
+function showWords(words) {
+  const box = $("words");
+  box.replaceChildren();
+  box.hidden = !words.length;
+  for (const w of words) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("aria-label", w.word);
+    const em = document.createElement("span"); em.className = "em"; em.textContent = w.emoji;
+    const wd = document.createElement("span"); wd.className = "wd"; wd.textContent = w.word;
+    b.append(em, wd);
+    b.onclick = async () => {
+      audioCtx();
+      stopAudio(); // also the end cue: the child's tap wins
+      box.classList.remove("hint");
+      box.querySelectorAll(".speaking").forEach((x) => x.classList.remove("speaking"));
+      b.classList.add("speaking");
+      const tap = ++wordTap;
+      await play(w.audio);
+      if (tap === wordTap) b.classList.remove("speaking"); // not when another tap came meanwhile
+    };
+    box.appendChild(b);
+  }
 }
 
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
@@ -644,7 +690,7 @@ $("again").onclick = async () => {
   if (whole && choiceAudio && !promptPlaying && current && current.key === key) await readChoices(key);
 };
 $("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || explaining || resultShowing) return; stopAudio(); explain(); };
-$("more").onclick = () => { audioCtx(); $("more").classList.remove("hint"); rightCount = 0; loadCues(); next(true); };
+$("more").onclick = () => { audioCtx(); stopAudio(); $("more").classList.remove("hint"); rightCount = 0; loadCues(); next(true); };
 
 // 🔊 on the picker: the question, then each game's name while its button glows.
 let reading = false, pickerCues = null;
