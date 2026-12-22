@@ -38,7 +38,7 @@ Kurze Aufgaben mit Bildern zum Antippen oder Sagen („🎤 Sag es!“), in Rund
 |---|---|
 | 👂 Zuhören | „Zeig mir den Apfel.“ / „Zeig mir die Farbe Rot.“ |
 | 📅 Wochentage | „Heute ist Montag. Welcher Tag ist morgen?“ |
-| 🕐 Uhr | Analoguhr lesen: volle Stunde, halb, Viertel nach |
+| 🕐 Uhr | Analoguhr lesen: volle Stunde, halb, Viertel nach (gesagt auch „viertel drei“, „dreiviertel drei“) |
 | 📍 Wo ist …? | Szenen mit in/auf, unter/neben, vor/hinter |
 | 🔢 Zählen | Dinge antippen und mitzählen, Antwort als Zahl mit Punkten |
 | ↔️ Gegenteile | „Der Elefant ist groß. Die Maus ist …“ |

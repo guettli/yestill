@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -250,10 +251,38 @@ func TestMatchSpokenChoice(t *testing.T) {
 	hours := []gameChoice{{ID: "ein Uhr", Label: "ein Uhr"}, {ID: "zwei Uhr", Label: "zwei Uhr"}}
 	for heard, want := range map[string]string{
 		"eins": "ein Uhr", "1 Uhr": "ein Uhr", "Es ist ein Uhr.": "ein Uhr", "halb eins": "", "Viertel vor eins": "",
-		"halb drei": "", "eins oder zwei": "",
+		"halb drei": "", "eins oder zwei": "", "dreiviertel eins": "", "drei viertel eins": "", "kurz vor eins": "",
+		"fünf nach eins": "", "fast eins": "", "gleich zwei Uhr": "",
 	} {
 		if got, _ := matchSpokenChoice(heard, hours); got != want {
 			t.Errorf("%q: %q, want %q", heard, got, want)
+		}
+	}
+}
+
+// The southern German quarters: "viertel drei" is 2:15, "dreiviertel drei" is 2:45.
+func TestClockQuartersInSouthernWords(t *testing.T) {
+	uhr := skillByID("uhr")
+	for i := 0; i < 50; i++ {
+		task := uhr.make(3, "2", time.Now()) // 2:15, with "Viertel vor drei" among the choices
+		for heard, want := range map[string]string{
+			"viertel drei": "Viertel nach zwei", "Viertel 3": "Viertel nach zwei", "Viertel nach zwei": "Viertel nach zwei",
+			"dreiviertel drei": "Viertel vor drei", "drei viertel drei": "Viertel vor drei", "Dreiviertel 3": "Viertel vor drei",
+		} {
+			if !strings.Contains(fmt.Sprint(task.Choices), want) {
+				t.Fatalf("%s not in %v", want, task.Choices)
+			}
+			if got, _ := matchSpokenChoice(heard, task.Choices); got != want {
+				t.Errorf("%q: %q, want %q (choices %v)", heard, got, want, task.Choices)
+			}
+		}
+		// "Viertel nach drei" (3:15) is not "viertel drei" (2:15).
+		for _, c := range task.Choices {
+			if c.ID == "Viertel nach drei" {
+				if got, _ := matchSpokenChoice("viertel drei", task.Choices); got == "Viertel nach drei" {
+					t.Errorf("viertel drei taken as 3:15")
+				}
+			}
 		}
 	}
 }
