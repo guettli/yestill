@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -246,14 +247,74 @@ func TestMatchSpokenChoice(t *testing.T) {
 	if got, _ := matchSpokenChoice("Hunde", animals); got != "Hund" {
 		t.Errorf("plural: %q", got)
 	}
+	// "1" is not "11" (repeated letters fold, digits don't).
+	for heard, want := range map[string]string{"1 Uhr": "ein Uhr", "Es ist 11 Uhr": "elf Uhr", "elf": "elf Uhr"} {
+		if got, _ := matchSpokenChoice(heard, []gameChoice{{ID: "ein Uhr", Label: "ein Uhr"}, {ID: "elf Uhr", Label: "elf Uhr"}}); got != want {
+			t.Errorf("%q: %q, want %q", heard, got, want)
+		}
+	}
+	for heard, want := range map[string]string{"halb 1": "halb eins", "halb 11": "halb elf"} {
+		if got, _ := matchSpokenChoice(heard, []gameChoice{{ID: "halb eins", Label: "halb eins"}, {ID: "halb elf", Label: "halb elf"}}); got != want {
+			t.Errorf("%q: %q, want %q", heard, got, want)
+		}
+	}
+	if got, _ := matchSpokenChoice("11 Uhr", []gameChoice{{ID: "ein Uhr", Label: "ein Uhr"}, {ID: "zwei Uhr", Label: "zwei Uhr"}}); got != "" {
+		t.Errorf("11 Uhr taken as %q", got)
+	}
 	// One o'clock as "eins"; a half or quarter hour is not the full hour.
 	hours := []gameChoice{{ID: "ein Uhr", Label: "ein Uhr"}, {ID: "zwei Uhr", Label: "zwei Uhr"}}
 	for heard, want := range map[string]string{
 		"eins": "ein Uhr", "1 Uhr": "ein Uhr", "Es ist ein Uhr.": "ein Uhr", "halb eins": "", "Viertel vor eins": "",
-		"halb drei": "", "eins oder zwei": "",
+		"halb drei": "", "eins oder zwei": "", "dreiviertel eins": "", "drei viertel eins": "", "kurz vor eins": "",
+		"fünf nach eins": "", "fast eins": "", "gleich zwei Uhr": "", "3 Viertel eins": "",
+		"Der kurze Zeiger ist auf der eins.": "ein Uhr", "Es ist vorne ein Uhr.": "ein Uhr",
 	} {
 		if got, _ := matchSpokenChoice(heard, hours); got != want {
 			t.Errorf("%q: %q, want %q", heard, got, want)
+		}
+	}
+}
+
+// The southern German quarters: "viertel drei" is 2:15, "dreiviertel drei" is 2:45.
+func TestClockQuartersInSouthernWords(t *testing.T) {
+	uhr := skillByID("uhr")
+	for i := 0; i < 50; i++ {
+		task := uhr.make(3, "2", time.Now()) // 2:15, with "Viertel vor drei" among the choices
+		for heard, want := range map[string]string{
+			"viertel drei": "Viertel nach zwei", "Viertel 3": "Viertel nach zwei", "Viertel nach zwei": "Viertel nach zwei",
+			"dreiviertel drei": "Viertel vor drei", "drei viertel drei": "Viertel vor drei", "Dreiviertel 3": "Viertel vor drei",
+			"3 Viertel drei": "Viertel vor drei", "3 Viertel 3": "Viertel vor drei", "3/4 3": "Viertel vor drei", "¾ drei": "Viertel vor drei",
+		} {
+			if !strings.Contains(fmt.Sprint(task.Choices), want) {
+				t.Fatalf("%s not in %v", want, task.Choices)
+			}
+			if got, _ := matchSpokenChoice(heard, task.Choices); got != want {
+				t.Errorf("%q: %q, want %q (choices %v)", heard, got, want, task.Choices)
+			}
+		}
+		// 12 wraps to 1: 12:15 is "viertel eins", 12:45 "dreiviertel eins"; digits up to 12.
+		twelve := uhr.make(3, "12", time.Now())
+		for heard, want := range map[string]string{"viertel eins": "Viertel nach zwölf", "Viertel nach 12": "Viertel nach zwölf",
+			"dreiviertel 1": "Viertel vor eins", "3 Viertel eins": "Viertel vor eins"} {
+			if got, _ := matchSpokenChoice(heard, twelve.Choices); got != want {
+				t.Errorf("12: %q: %q, want %q", heard, got, want)
+			}
+		}
+		// "viertel 1" is 12:15, not 10:15 ("viertel 11").
+		ten := uhr.make(3, "10", time.Now())
+		if got, _ := matchSpokenChoice("viertel 1", ten.Choices); got == "Viertel nach zehn" {
+			t.Errorf("viertel 1 taken as 10:15")
+		}
+		if got, _ := matchSpokenChoice("viertel 11", ten.Choices); got != "Viertel nach zehn" {
+			t.Errorf("viertel 11: %q", got)
+		}
+		// "Viertel nach drei" (3:15) is not "viertel drei" (2:15).
+		for _, c := range task.Choices {
+			if c.ID == "Viertel nach drei" {
+				if got, _ := matchSpokenChoice("viertel drei", task.Choices); got == "Viertel nach drei" {
+					t.Errorf("viertel drei taken as 3:15")
+				}
+			}
 		}
 	}
 }

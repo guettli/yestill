@@ -318,8 +318,19 @@ var gameSkills = []*gameSkill{
 				}
 				return hourWords[h] + " Uhr"
 			}
+			// The southern German quarters: "viertel drei" is 2:15, "dreiviertel drei" is 2:45.
+			alt := func(h, m int) []string {
+				next := hourWords[h%12+1]
+				switch m {
+				case 15:
+					return []string{"viertel " + next}
+				case 45:
+					return []string{"dreiviertel " + next}
+				}
+				return nil
+			}
 			answer := label(h, minute)
-			cs := []gameChoice{{ID: answer, Label: answer}}
+			cs := []gameChoice{{ID: answer, Label: answer, Alt: alt(h, minute)}}
 			others := []string{}
 			for o := 1; o <= 12; o++ {
 				if o != h {
@@ -329,7 +340,7 @@ var gameSkills = []*gameSkill{
 			for _, o := range pickOthers(others, "", 2) {
 				var oh int
 				fmt.Sscan(o, &oh)
-				cs = append(cs, gameChoice{ID: label(oh, minute), Label: label(oh, minute)})
+				cs = append(cs, gameChoice{ID: label(oh, minute), Label: label(oh, minute), Alt: alt(oh, minute)})
 			}
 			switch level {
 			case 2:
@@ -340,7 +351,7 @@ var gameSkills = []*gameSkill{
 				}
 			case 3:
 				// also "the other quarter" of the same hour, a typical confusion
-				cs[len(cs)-1] = gameChoice{ID: label(h, 45), Label: label(h, 45)}
+				cs[len(cs)-1] = gameChoice{ID: label(h, 45), Label: label(h, 45), Alt: alt(h, 45)}
 			}
 			return gameTask{Prompt: "Wie spät ist es?", Clock: &gameClock{Hour: h, Minute: minute},
 				Choices: shuffled(dedupeChoices(cs)), answer: answer, said: "Es ist " + answer + "."}

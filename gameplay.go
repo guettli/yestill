@@ -8,10 +8,12 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type gameCard struct {
@@ -830,10 +832,14 @@ func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
 	if heard == "" {
 		return "", false
 	}
+	// "drei viertel vier", "3 Viertel 4" or "¾ 4" is "dreiviertel vier" (quarter to four, in the
+	// south). Not rewritten, "3 Viertel" would contain "viertel vier" (quarter past three).
+	heard = threeQuarters.ReplaceAllString(heard, "dreiviertel")
 	found := ""
 	for _, c := range choices {
-		// "halb drei" or "Viertel nach drei" is not "drei Uhr" (only the hour would match).
-		if strings.HasSuffix(c.Label, " Uhr") && (saysWord(heard, "halb") || saysWord(heard, "viertel")) {
+		// "halb drei", "Viertel nach drei" or "kurz vor drei" is not "drei Uhr" (only the hour
+		// would match).
+		if strings.HasSuffix(c.Label, " Uhr") && notFullHour(heard) {
 			continue
 		}
 		for _, n := range spokenForms(c) {
@@ -846,6 +852,21 @@ func matchSpokenChoice(heard string, choices []gameChoice) (string, bool) {
 		}
 	}
 	return found, found != ""
+}
+
+var threeQuarters = regexp.MustCompile(`(?i)\b(drei|3)\s*viertel\b|\b3/4|¾`)
+
+// notFullHourWords say a time is before or after the full hour ("kurz vor drei", "zehn nach drei").
+var notFullHourWords = []string{"halb", "viertel", "dreiviertel", "vor", "nach", "kurz", "fast", "gleich"}
+
+// notFullHour checks whole words without endings: "der kurze Zeiger" is no "kurz".
+func notFullHour(heard string) bool {
+	for _, w := range strings.FieldsFunc(strings.ToLower(heard), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if contains(notFullHourWords, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // spokenForms are the ways a child (as transcribed) may say a choice: the label, the id, digits for
@@ -863,12 +884,14 @@ func spokenForms(c gameChoice) []string {
 	if c.Label == "ein Uhr" { // "eins" alone (not "halb eins": see matchSpokenChoice)
 		forms = append(forms, "eins")
 	}
-	words := strings.Fields(c.Label)
-	for i, w := range words {
-		for n, nw := range numberWords {
-			if strings.EqualFold(w, nw) || (w == "ein" && n == 1) {
-				d := append(append(append([]string{}, words[:i]...), strconv.Itoa(n)), words[i+1:]...)
-				forms = append(forms, strings.Join(d, " "))
+	for _, phrase := range append([]string{c.Label}, c.Alt...) { // also "viertel 3"
+		words := strings.Fields(phrase)
+		for i, w := range words {
+			for n, nw := range numberWords {
+				if strings.EqualFold(w, nw) || (w == "ein" && n == 1) {
+					d := append(append(append([]string{}, words[:i]...), strconv.Itoa(n)), words[i+1:]...)
+					forms = append(forms, strings.Join(d, " "))
+				}
 			}
 		}
 	}

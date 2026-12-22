@@ -291,10 +291,11 @@ func foldWord(w string) string {
 	w = strings.ToLower(strings.TrimFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }))
 	w = strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "ß", "ss").Replace(w)
 	// Runs of the same letter count once ("Muuuh" = "Muh"), on both sides of a comparison.
+	// Digits stay as they are.
 	var b strings.Builder
 	var last rune
 	for i, r := range w {
-		if i > 0 && r == last {
+		if i > 0 && r == last && unicode.IsLetter(r) { // not digits: "11" is not "1"
 			continue
 		}
 		b.WriteRune(r)
