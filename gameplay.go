@@ -462,6 +462,7 @@ var gameCueTexts = map[string]string{
 	"tap":      "Tipp drauf!",                                 // after a miss: tap the right answer
 	"notHeard": "Ich habe nichts gehört. Versuch es nochmal!", // "Sag es!" heard nothing
 	"end":      "Toll gemacht! Die Runde ist fertig.",
+	"words":    "Tipp auf ein Bild, dann hörst du das Wort.", // end screen with the round's pictures
 }
 
 func (a *app) gameCues(w http.ResponseWriter, r *http.Request, u *user) {
@@ -523,7 +524,13 @@ func (a *app) roundWords(r *http.Request, u *user, words []string) []roundWordOu
 		}()
 	}
 	wg.Wait()
-	return out
+	kept := out[:0]
+	for _, o := range out {
+		if o.Audio != "" { // no voice (service down): a silent picture would only confuse
+			kept = append(kept, o)
+		}
+	}
+	return kept
 }
 
 // fewerChoices keeps the right answer and n-1 other choices, in the original order.
@@ -596,8 +603,8 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 		helped = correct // "👍 Gesagt" is always a parent's tap, also without a microphone
 	}
 	reward := sess.reward
-	if w := roundWord(*t); w != "" && !contains(sess.words, w) {
-		sess.words = append(sess.words, w)
+	if word := roundWord(*t); word != "" && !contains(sess.words, word) {
+		sess.words = append(sess.words, word)
 	}
 	sess.current = nil
 	sess.lastMiss = !correct && !demo

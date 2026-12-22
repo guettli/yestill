@@ -112,11 +112,12 @@
   <section id="end" class="games" hidden>
     <div class="prompt">Toll gemacht!</div>
     <div class="stars" id="stars"></div>
-    <div class="words" id="words" hidden></div>
     <div class="row">
       <button class="primary" id="more" style="font-size:1.4rem;padding:14px 24px">🎲 Noch eine Runde</button>
       <a href="/talk.html"><button style="font-size:1.4rem;padding:14px 24px">🎤 Sprechen</button></a>
     </div>
+    <!-- Below the buttons: on a phone, what to tap next stays on the screen. -->
+    <div class="words" id="words" hidden></div>
   </section>
   <p id="err" class="error"></p>
   <button id="retry" class="say" hidden>🔄 Nochmal versuchen</button>
@@ -621,7 +622,16 @@ function finish(words) {
   $("explain").hidden = true;
   if (skillInfo[skill] && skillInfo[skill].silent) $("again").hidden = true;
   $("more").classList.add("hint");
-  if (!(skillInfo[skill] && skillInfo[skill].silent)) play(cues.end);
+  if (!(skillInfo[skill] && skillInfo[skill].silent)) endCue(words.length > 0);
+}
+
+// "Toll gemacht!", then with pictures: "Tipp auf ein Bild …" while the pictures glow.
+async function endCue(withWords) {
+  const tap = wordTap;
+  if (!(await play(cues.end)) || !withWords || tap !== wordTap) return; // a tap or "more" came first
+  $("words").classList.add("hint");
+  await play(cues.words);
+  $("words").classList.remove("hint");
 }
 
 // The round's pictures (listening and naming games): a tap says the word again ("der Ball").
@@ -640,6 +650,7 @@ function showWords(words) {
     b.onclick = async () => {
       audioCtx();
       stopAudio(); // also the end cue: the child's tap wins
+      box.classList.remove("hint");
       box.querySelectorAll(".speaking").forEach((x) => x.classList.remove("speaking"));
       b.classList.add("speaking");
       const tap = ++wordTap;
@@ -678,7 +689,7 @@ $("again").onclick = async () => {
   if (whole && choiceAudio && !promptPlaying && current && current.key === key) await readChoices(key);
 };
 $("explain").onclick = () => { audioCtx(); if (listening || promptPlaying || explaining || resultShowing) return; stopAudio(); explain(); };
-$("more").onclick = () => { audioCtx(); $("more").classList.remove("hint"); rightCount = 0; loadCues(); next(true); };
+$("more").onclick = () => { audioCtx(); stopAudio(); $("more").classList.remove("hint"); rightCount = 0; loadCues(); next(true); };
 
 // 🔊 on the picker: the question, then each game's name while its button glows.
 let reading = false, pickerCues = null;

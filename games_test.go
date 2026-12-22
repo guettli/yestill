@@ -1127,6 +1127,9 @@ func TestRoundEndWords(t *testing.T) {
 		}
 		seen[w["word"].(string)] = true
 	}
+	if end := play("benennen"); len(end["words"].([]any)) == 0 {
+		t.Errorf("naming round: no words")
+	}
 	if end := play("schatten"); len(end["words"].([]any)) != 0 {
 		t.Errorf("silent round: %v", end["words"])
 	}

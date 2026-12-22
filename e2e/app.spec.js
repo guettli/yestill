@@ -246,11 +246,12 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   // The end screen shows the round's picture words (listening, naming): a tap says the word.
   await kid.goto("/games.html");
   await kid.route("**/api/game/next**", (r) => r.fulfill({ json: { done: true, words: [
-    { word: "Ball", emoji: "⚽", audio: "" }, { word: "Pferd", emoji: "🐴", audio: "" }] } }));
+    { word: "Ball", emoji: "⚽", audio: "QkFMTA==" }, { word: "Pferd", emoji: "🐴", audio: "UEZFUkQ=" }] } }));
   await kid.locator(".topic", { hasText: "Zuhören" }).click();
   await expect(kid.locator("#words button")).toHaveText(["⚽Ball", "🐴Pferd"]);
+  await kid.evaluate(() => { window.played = []; const p = window.play; window.play = (a) => { window.played.push(a); return p(a); }; });
   await kid.locator("#words button", { hasText: "Pferd" }).click();
-  await expect(kid.locator("#words .speaking")).toHaveCount(0);
+  await expect.poll(() => kid.evaluate(() => window.played)).toContain("UEZFUkQ="); // Pferd's clip
   await kid.unroute("**/api/game/next**");
 
   // Games without sound: marked on the picker, nothing spoken, no microphone button.
