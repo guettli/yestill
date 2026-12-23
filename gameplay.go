@@ -69,7 +69,12 @@ func (s *store) recordAnswer(userID int64, t gameTask, choice, outcome string, r
 		return err
 	}
 	var due string
-	if outcome == answerHelped {
+	if outcome == answerHelped && t.Memory != nil {
+		// Memory is helped only when many cards were turned in vain ("tried"): back to box 1, so
+		// random tapping never opens the bigger boards (a miss it is not: no lapse).
+		box = 1
+		due = now.Add(boxIntervals[box]).UTC().Format(time.RFC3339)
+	} else if outcome == answerHelped {
 		if box < 2 {
 			box++
 		}
@@ -350,7 +355,11 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	// No microphone: no naming tasks. Mixed rounds: at most two of them.
 	noSpeak := r.URL.Query().Get("mic") == "0" || only == "" && sess.speakCount >= 2
 	// A round ends after its tasks, or early after three misses in a row (stop while it's fun).
-	if sess.count >= gameSessionLength || sess.missesRow >= 3 {
+	of := gameSessionLength
+	if s := skillByID(only); s != nil && s.roundLength > 0 {
+		of = s.roundLength // Memory: a few boards, each takes a while
+	}
+	if sess.count >= of || sess.missesRow >= 3 {
 		words := append([]string{}, sess.words...)
 		a.games.mu.Unlock()
 		writeJSON(w, map[string]any{"done": true, "words": a.roundWords(r, u, words)})
@@ -406,8 +415,11 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 			sess.explained["demo:"+t.Skill] = true
 		}
 		sess.demoKey = ""
-		out := map[string]any{"task": t, "count": count, "of": gameSessionLength}
-		if demo {
+		out := map[string]any{"task": t, "count": count, "of": of}
+		switch {
+		case demo && t.Memory != nil:
+			out["demo"] = "pair" // the page turns up the first pair itself, slowly (no answer to glow)
+		case demo:
 			sess.demoKey = t.Key
 			out["demo"] = t.answer
 		}
@@ -420,7 +432,7 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	a.games.mu.Unlock()
 	loc := localeFor(u.Lang)
 	prompt := a.gameSay(r, u, loc.voice(u.Tempo), t.Prompt)
-	out := map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": gameSessionLength, "howto": how}
+	out := map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": of, "howto": how}
 	if explain { // the first time in this round: spoken before the question
 		out["howtoAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), spokenHowto(how)).Audio
 	}
@@ -592,9 +604,15 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 		return
 	}
 	correct := req.Choice == t.answer
+	// Memory: always found in the end. "tried" (many cards turned in vain) is helped, so the
+	// card stays below box 3 and bigger boards open only for a child who remembers the cards.
+	tried := t.Memory != nil && req.Choice == memoryTried
+	if tried {
+		correct = true
+	}
 	// A speak-only task solved by tapping the help is "helped": friendly, but not yet solved,
 	// so it comes back soon to be said.
-	helped := t.SpeakOnly && !spoken && correct
+	helped := t.SpeakOnly && !spoken && correct || tried
 	// A silent task with its answer shown glowing (demo) is not a test: helped, never a miss. A
 	// wrong tap still gets the right picture glowing, like any miss.
 	demo := t.Silent && sess.demoKey == t.Key

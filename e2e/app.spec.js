@@ -289,6 +289,47 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 }); // after the beat
   await kid.locator(".gchoice.hint").click();
   await expect(kid.locator(".pattern .frame.filled")).toBeVisible();
+  // "Paare finden": the cards are face up for a moment, then face down. The first time the page
+  // turns up one pair itself. Two different cards turn back, a pair stays up. Three boards.
+  await kid.goto("/games.html");
+  await kid.locator(".topic", { hasText: "Paare finden" }).click();
+  await expect(kid.locator(".mcard")).toHaveCount(6);
+  await expect(kid.locator(".mcard.up")).toHaveCount(6); // the peek
+  await expect(kid.locator("#choices")).toBeHidden();
+  await expect(kid.locator(".dot")).toHaveCount(3);
+  // While the page shows the first pair, a tap does nothing.
+  await expect(kid.locator(".mcard.hint")).toHaveCount(1, { timeout: 10_000 }); // a card of the pair glows
+  const first = await kid.locator(".mcard").evaluateAll((bs) => bs.map((b) => b.dataset.e));
+  const notPair = first.findIndex((e) => e !== first[0]);
+  await kid.locator(".mcard").nth(notPair).click();
+  await expect(kid.locator(".mcard").nth(notPair)).not.toHaveClass(/up/);
+  for (let board = 0; board < 3; board++) {
+    if (board === 0) await expect(kid.locator(".mcard.found")).toHaveCount(2, { timeout: 15_000 }); // the shown pair
+    else await expect(kid.locator(".mcard.up")).toHaveCount(0, { timeout: 15_000 });
+    const es = await kid.locator(".mcard").evaluateAll((bs) => bs.map((b) => b.dataset.e));
+    const found = await kid.locator(".mcard").evaluateAll((bs) => bs.map((b) => b.classList.contains("found")));
+    if (board === 0) { // two different cards turn back; a third tap meanwhile does nothing
+      const open = es.map((e, i) => i).filter((i) => !found[i]);
+      const a = open[0], b = open.find((i) => es[i] !== es[a]), c = open.find((i) => i !== a && i !== b);
+      await kid.locator(".mcard").nth(a).click();
+      await kid.locator(".mcard").nth(b).click();
+      await kid.locator(".mcard").nth(c).click();
+      await expect(kid.locator(".mcard").nth(c)).not.toHaveClass(/up/);
+      await expect(kid.locator(".mcard.up:not(.found)")).toHaveCount(2);
+      await expect(kid.locator(".mcard.up:not(.found)")).toHaveCount(0, { timeout: 5_000 });
+    }
+    const done = new Set(es.map((e, i) => i).filter((i) => found[i]));
+    for (let i = 0; i < es.length; i++) {
+      if (done.has(i)) continue;
+      const j = es.findIndex((e, k) => k > i && e === es[i]);
+      done.add(i); done.add(j);
+      await kid.locator(".mcard").nth(i).click();
+      await kid.locator(".mcard").nth(j).click();
+      await expect(kid.locator(".mcard").nth(j)).toHaveClass(/found/);
+    }
+    if (board < 2) await expect(kid.locator(".mcard.found")).toHaveCount(0, { timeout: 10_000 }); // the next board
+  }
+  await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
 
   // Naming: say the word; the written words are a help.
   await kid.goto("/games.html");

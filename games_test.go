@@ -24,7 +24,7 @@ func TestEveryTaskIsValid(t *testing.T) {
 			for _, it := range items {
 				for range 5 { // distractors are random
 					task, ok := buildTask(cardKey(s.ID, level, it), now)
-					if !ok || task.Prompt == "" || task.said == "" || len(task.Choices) < 2 && !task.repeat {
+					if !ok || task.Prompt == "" || task.said == "" || len(task.Choices) < 2 && !task.repeat && task.Memory == nil {
 						t.Fatalf("%s/%d/%s: %+v", s.ID, level, it, task)
 					}
 					found, ids := 0, map[string]bool{}
@@ -1199,5 +1199,102 @@ func TestRoundEndWords(t *testing.T) {
 	}
 	if roundWord(gameTask{Key: "benennen:1:Pferd"}) != "Pferd" || roundWord(gameTask{Key: "hoeren:2:rot"}) != "" {
 		t.Error("roundWord")
+	}
+}
+
+// "Paare finden": pairs of one theme, shuffled; three boards per round; no demo glow.
+func TestMemoryGame(t *testing.T) {
+	for level, pairs := range map[int]int{1: 3, 2: 4, 3: 6} {
+		for _, theme := range memoryThemes {
+			task := memoryTask(level, theme)
+			count := map[string]int{}
+			for _, e := range task.Memory {
+				count[e]++
+			}
+			if len(task.Memory) != 2*pairs || len(count) != pairs || !task.Silent || task.answer != "done" {
+				t.Fatalf("level %d %s: %+v", level, theme, task)
+			}
+			for e, n := range count {
+				if n != 2 || !contains(memoryPictures[theme], e) {
+					t.Errorf("%s: %d times", e, n)
+				}
+			}
+		}
+	}
+	a := testApp(t)
+	u, c := newUser(t, a, "kid")
+	h := a.routes()
+	q := "?new=1&skill=memory"
+	for i := 0; ; i++ {
+		rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next"+q, nil), c)
+		q = "?skill=memory"
+		var n map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &n)
+		if n["done"] == true {
+			if i != 3 {
+				t.Fatalf("round ended after %d boards", i)
+			}
+			break
+		}
+		// The first board: the page turns up one pair itself (no answer glows, nothing counts as helped).
+		if i >= 3 || n["of"] != float64(3) || (i == 0) != (n["demo"] == "pair") {
+			t.Fatalf("board %d: %s", i, rec.Body)
+		}
+		task := n["task"].(map[string]any)
+		if len(task["memory"].([]any)) != 6 {
+			t.Fatalf("level 1 has 6 cards: %v", task["memory"])
+		}
+		choice := "done"
+		if i == 2 {
+			choice = memoryTried // many cards turned in vain: found, but helped
+		}
+		body, _ := json.Marshal(map[string]string{"key": task["key"].(string), "choice": choice})
+		rec = do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(string(body))), c)
+		var res map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &res)
+		if res["correct"] != true {
+			t.Fatalf("answer: %s", rec.Body)
+		}
+	}
+	cards, _ := a.db.gameCards(u.ID)
+	helped := 0
+	for _, c := range cards {
+		if c.Box > 2 {
+			t.Errorf("%s: box %d", c.Key, c.Box)
+		}
+		if c.Correct == 0 {
+			helped++
+		}
+	}
+	if len(cards) != 3 || helped != 1 {
+		t.Errorf("cards: %+v", cards)
+	}
+	// "done" moves a card up (box 3 opens the next level only after a later "done"); "tried"
+	// sends it back to box 1, also from box 2.
+	task, _ := buildTask("memory:1:Essen", time.Now())
+	now := time.Now()
+	u, _ = newUser(t, a, "kid2") // no cards yet
+	for i, step := range []struct {
+		outcome string
+		box     int
+	}{{answerRight, 2}, {answerHelped, 1}, {answerRight, 2}, {answerRight, 3}, {answerHelped, 1}} {
+		if err := a.db.recordAnswer(u.ID, task, "x", step.outcome, false, now); err != nil {
+			t.Fatal(err)
+		}
+		cards, _ := a.db.gameCards(u.ID)
+		for _, c := range cards {
+			if c.Key == task.Key && c.Box != step.box {
+				t.Errorf("step %d (%s): box %d, want %d", i, step.outcome, c.Box, step.box)
+			}
+			if c.Key == task.Key && c.Lapses != 0 {
+				t.Errorf("tried is no lapse")
+			}
+		}
+	}
+	// Not in mixed rounds.
+	for i := 0; i < 200; i++ {
+		if k := chooseNext(&gameSession{}, nil, time.Now(), "", false); strings.HasPrefix(k, "memory:") {
+			t.Fatal("memory in a mixed round")
+		}
 	}
 }

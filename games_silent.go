@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"time"
@@ -92,6 +93,11 @@ func init() {
 			ID: "muster", Emoji: "🔁", Label: "Muster", Levels: 2, Silent: true,
 			items: func(level int) []string { return patternPairs() },
 			make:  func(level int, item string, now time.Time) gameTask { return patternTask(level, item) },
+		},
+		&gameSkill{
+			ID: "memory", Emoji: "🃏", Label: "Paare finden", Levels: 3, Silent: true, roundLength: 3,
+			items: func(level int) []string { return memoryThemes },
+			make:  func(level int, item string, now time.Time) gameTask { return memoryTask(level, item) },
 		},
 		&gameSkill{
 			ID: "farbe", Emoji: "🎨", Label: "Farben finden", Levels: 2, Silent: true,
@@ -194,4 +200,39 @@ func genitiveOf(n noun) string {
 		return "des " + strings.TrimSuffix(n.Word, "e") + "en"
 	}
 	return "des " + n.Word + "s"
+}
+
+// memoryThemes are the picture sets of "Paare finden" (items: one card per theme and level).
+var memoryThemes = []string{"Tiere", "Essen", "Fahrzeuge", "Spielsachen"}
+
+// memoryPictures: clearly different at a glance, 8 per theme.
+var memoryPictures = map[string][]string{
+	"Tiere":       {"🐶", "🐱", "🐭", "🐰", "🐻", "🦊", "🐸", "🐷"},
+	"Essen":       {"🍎", "🍌", "🍓", "🍇", "🥕", "🍦", "🍰", "🍞"},
+	"Fahrzeuge":   {"🚗", "🚌", "🚲", "✈️", "⛵", "🚆", "🚒", "🚜"},
+	"Spielsachen": {"⚽", "🧸", "📖", "🎈", "🎁", "🎨", "🥁", "🛴"},
+}
+
+// memoryTried is the page's answer after as many mismatches as pairs or more (see answerTask).
+const memoryTried = "tried"
+
+// memoryPairs per level: 3 pairs (6 cards), 4 pairs (8), 6 pairs (12).
+var memoryPairs = []int{0, 3, 4, 6}
+
+// memoryTask lays out the pairs of a theme, shuffled. Finding them all is always a success (no
+// wrong answer; a memory game is play): "done", or "tried" (helped) after many mismatches.
+func memoryTask(level int, theme string) gameTask {
+	pics := memoryPictures[theme]
+	if pics == nil {
+		pics = memoryPictures[memoryThemes[0]]
+	}
+	n := memoryPairs[min(max(level, 1), len(memoryPairs)-1)]
+	var cards []string
+	for _, i := range rand.Perm(len(pics))[:n] {
+		cards = append(cards, pics[i], pics[i])
+	}
+	rand.Shuffle(len(cards), func(i, j int) { cards[i], cards[j] = cards[j], cards[i] })
+	return gameTask{Prompt: "Finde die Paare.", Memory: cards, Silent: true,
+		Choices: []gameChoice{{ID: "done", Label: "Fertig"}}, answer: "done",
+		said: fmt.Sprintf("%d Paare gefunden (%s).", n, theme)}
 }
