@@ -1222,7 +1222,7 @@ func TestMemoryGame(t *testing.T) {
 		}
 	}
 	a := testApp(t)
-	_, c := newUser(t, a, "kid")
+	u, c := newUser(t, a, "kid")
 	h := a.routes()
 	q := "?new=1&skill=memory"
 	for i := 0; ; i++ {
@@ -1236,20 +1236,38 @@ func TestMemoryGame(t *testing.T) {
 			}
 			break
 		}
-		if i >= 3 || n["of"] != float64(3) || n["demo"] != nil {
+		// The first board: the page turns up one pair itself (no answer glows, nothing counts as helped).
+		if i >= 3 || n["of"] != float64(3) || (i == 0) != (n["demo"] == "pair") {
 			t.Fatalf("board %d: %s", i, rec.Body)
 		}
 		task := n["task"].(map[string]any)
 		if len(task["memory"].([]any)) != 6 {
 			t.Fatalf("level 1 has 6 cards: %v", task["memory"])
 		}
-		body, _ := json.Marshal(map[string]string{"key": task["key"].(string), "choice": "done"})
+		choice := "done"
+		if i == 2 {
+			choice = memoryTried // many cards turned in vain: found, but helped
+		}
+		body, _ := json.Marshal(map[string]string{"key": task["key"].(string), "choice": choice})
 		rec = do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(string(body))), c)
 		var res map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &res)
 		if res["correct"] != true {
 			t.Fatalf("answer: %s", rec.Body)
 		}
+	}
+	cards, _ := a.db.gameCards(u.ID)
+	helped := 0
+	for _, c := range cards {
+		if c.Box > 2 {
+			t.Errorf("%s: box %d", c.Key, c.Box)
+		}
+		if c.Correct == 0 {
+			helped++
+		}
+	}
+	if len(cards) != 3 || helped != 1 {
+		t.Errorf("cards: %+v", cards)
 	}
 	// Not in mixed rounds.
 	for i := 0; i < 200; i++ {

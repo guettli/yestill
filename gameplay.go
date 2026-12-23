@@ -405,14 +405,16 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 				isNew = false
 			}
 		}
-		// Memory has no answer to show: its cards are shown face up at the start instead.
-		demo := isNew && !sess.explained["demo:"+t.Skill] && t.Memory == nil
+		demo := isNew && !sess.explained["demo:"+t.Skill]
 		if demo {
 			sess.explained["demo:"+t.Skill] = true
 		}
 		sess.demoKey = ""
 		out := map[string]any{"task": t, "count": count, "of": of}
-		if demo {
+		switch {
+		case demo && t.Memory != nil:
+			out["demo"] = "pair" // the page turns up the first pair itself, slowly (no answer to glow)
+		case demo:
 			sess.demoKey = t.Key
 			out["demo"] = t.answer
 		}
@@ -597,9 +599,15 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 		return
 	}
 	correct := req.Choice == t.answer
+	// Memory: always found in the end. "tried" (many cards turned in vain) is helped, so the
+	// card stays below box 3 and bigger boards open only for a child who remembers the cards.
+	tried := t.Memory != nil && req.Choice == memoryTried
+	if tried {
+		correct = true
+	}
 	// A speak-only task solved by tapping the help is "helped": friendly, but not yet solved,
 	// so it comes back soon to be said.
-	helped := t.SpeakOnly && !spoken && correct
+	helped := t.SpeakOnly && !spoken && correct || tried
 	// A silent task with its answer shown glowing (demo) is not a test: helped, never a miss. A
 	// wrong tap still gets the right picture glowing, like any miss.
 	demo := t.Silent && sess.demoKey == t.Key

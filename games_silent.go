@@ -210,8 +210,11 @@ var memoryPictures = map[string][]string{
 	"Tiere":       {"🐶", "🐱", "🐭", "🐰", "🐻", "🦊", "🐸", "🐷"},
 	"Essen":       {"🍎", "🍌", "🍓", "🍇", "🥕", "🍦", "🍰", "🍞"},
 	"Fahrzeuge":   {"🚗", "🚌", "🚲", "✈️", "⛵", "🚆", "🚒", "🚜"},
-	"Spielsachen": {"⚽", "🧸", "📖", "🎈", "🪁", "🎨", "🥁", "🧩"},
+	"Spielsachen": {"⚽", "🧸", "📖", "🎈", "🎁", "🎨", "🥁", "🛴"},
 }
+
+// memoryTried is the page's answer after more mismatches than pairs (see answerTask).
+const memoryTried = "tried"
 
 // memoryPairs per level: 3 pairs (6 cards), 4 pairs (8), 6 pairs (12).
 var memoryPairs = []int{0, 3, 4, 6}
