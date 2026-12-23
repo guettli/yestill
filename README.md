@@ -16,11 +16,12 @@ Nach der Anmeldung kommt die Spielauswahl. Oben wählt man mit drei Tabs, wie ge
 (die App merkt sich den Tab):
 
 - **🔇 Leise:** Spiele ganz ohne Ton und ohne Mikrofon (unterwegs, im Wartezimmer).
-- **👂 Nur hören:** Die App spricht, das Kind tippt. Kein Mikrofon, keine Sprechspiele.
-- **🗣️ Sprechen:** 💬 Erzählen (das Gespräch mit der KI, siehe unten), 🎲 Alles gemischt, die
+- **🔊 Nur hören:** Die App spricht, das Kind tippt. Kein Mikrofon, keine Sprechspiele.
+- **🎤 Sprechen:** 💬 Erzählen (das Gespräch mit der KI, siehe unten), 🎲 Alles gemischt, die
   Sprechspiele (Was ist das?, Nachsprechen) und alle anderen Spiele, jetzt auch mit „🎤 Sag es!“.
 
-Darunter für die Eltern: Admin (für Admins) und Abmelden. 🏠 führt immer hierher zurück.
+Admin und Abmelden stehen im Elternmenü (⚙︎ lange drücken), damit sich das Kind nicht abmeldet.
+🏠 führt immer hierher zurück.
 
 ## 💬 Erzählen: das Gespräch
 
@@ -100,7 +101,7 @@ Welche Spiele in welchem Tab stehen, steht oben unter „Die Startseite“.
 Unter `/admin.html` pro Kind:
 
 - **Heute erlebt:** ein, zwei Sätze über den Tag („Zoo mit Oma“). Hilft der KI zu verstehen, was
-  das Kind meint, und füllt die Karte ☀️ Heute.
+  das Kind meint.
 - **Profil:** Familie, Haustiere, Lieblingsthemen. Macht die Antworten persönlich.
 - **Zielwörter** (z. B. von der Logopädin): Die KI benutzt sie, wenn sie passen, ohne
   Nachsprechen zu verlangen. In „Was ist das?“ und „👂 Zuhören“ kommen sie unter den neuen

@@ -262,6 +262,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   // 👂 Nur hören: the games answered by tapping, no speaking games, no microphone button.
   await kid.goto("/games.html");
   await tab(kid, "Nur hören");
+  await expect(kid.locator("#skills .topic", { hasText: "Uhr" })).toBeVisible(); // the tab is filled
   await expect(kid.locator("#skills .topic", { hasText: "Was ist das?" })).toHaveCount(0);
   await expect(kid.locator("#skills .topic", { hasText: "Erzählen" })).toHaveCount(0);
   await expect(kid.locator("#skills .topic", { hasText: "Schatten" })).toHaveCount(0);
@@ -273,7 +274,9 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await kid.goto("/games.html");
   await expect(kid.locator(".tabs [aria-selected=true]")).toContainText("Nur hören");
   await tab(kid, "Leise");
+  await expect(kid.locator("#skills .topic", { hasText: "Schatten" })).toBeVisible();
   await expect(kid.locator("#skills .topic", { hasText: "Uhr" })).toHaveCount(0);
+  await expect(kid.locator("#readPick")).toBeHidden(); // Leise: nothing speaks
   await kid.locator(".topic", { hasText: "Schatten" }).click();
   await expect(kid.locator(".big.shadow")).toBeVisible();
   await expect(kid.locator("#say")).toBeHidden();
@@ -299,6 +302,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#again")).toBeHidden();
   // "Muster": a row of pictures, the frame for the next one, the answer glows the first time.
   await kid.goto("/games.html");
+  await tab(kid, "Leise");
   await kid.locator(".topic", { hasText: "Muster" }).click();
   await expect(kid.locator(".pattern .frame")).toBeVisible();
   await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 }); // after the beat
@@ -307,6 +311,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   // "Paare finden": the cards are face up for a moment, then face down. The first time the page
   // turns up one pair itself. Two different cards turn back, a pair stays up. Three boards.
   await kid.goto("/games.html");
+  await tab(kid, "Leise");
   await kid.locator(".topic", { hasText: "Paare finden" }).click();
   await expect(kid.locator(".mcard")).toHaveCount(6);
   await expect(kid.locator(".mcard.up")).toHaveCount(6); // the peek
@@ -434,6 +439,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
 
 // tab switches the start page's tab (Leise, Nur hören, Sprechen).
 async function tab(page, name) {
+  await expect(page.locator("#skills .topic").first()).toBeVisible(); // the games are loaded
   await page.locator(".tabs button", { hasText: name }).click();
   await expect(page.locator(".tabs [aria-selected=true]")).toContainText(name);
 }
@@ -513,6 +519,7 @@ async function speechDetection(page) {
 // gameSpeechDetection: the same clips for "Sag es!" in the games.
 async function gameSpeechDetection(page) {
   await page.goto("/games.html");
+  await tab(page, "Sprechen"); // with 🎤
   await page.locator(".topic", { hasText: "Uhr" }).click();
   await expect(page.locator("#say")).toBeVisible();
   let sent = 0;

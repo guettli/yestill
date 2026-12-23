@@ -46,7 +46,7 @@
   .scene span { position: absolute; line-height: 1; }
   /* The start page: three tabs, by what the games need. */
   .tabs { display: flex; gap: 8px; width: 100%; max-width: 520px; }
-  .tabs button { flex: 1; padding: 10px 4px; border-radius: 16px; font-size: 1.05rem; font-weight: 700;
+  .tabs button { flex: 1; min-width: 0; padding: 10px 2px; border-radius: 16px; font-size: .95rem; font-weight: 700; white-space: nowrap;
     display: flex; flex-direction: column; align-items: center; gap: 2px; touch-action: manipulation;
     border: 3px solid var(--border); background: var(--card); color: var(--fg); }
   .tabs button .ti { font-size: 1.8rem; line-height: 1; }
@@ -106,13 +106,17 @@
   <section id="pick" class="games">
     <div class="tabs" role="tablist" aria-label="Wie gespielt wird">
       <button role="tab" data-mode="quiet" aria-selected="false"><span class="ti">🔇</span>Leise</button>
-      <button role="tab" data-mode="listen" aria-selected="false"><span class="ti">👂</span>Nur hören</button>
-      <button role="tab" data-mode="speak" aria-selected="false"><span class="ti">🗣️</span>Sprechen</button>
+      <button role="tab" data-mode="listen" aria-selected="false"><span class="ti">🔊</span>Nur hören</button>
+      <button role="tab" data-mode="speak" aria-selected="false"><span class="ti">🎤</span>Sprechen</button>
     </div>
     <div class="prompt">Was möchtest du spielen? <button id="readPick" class="hint" aria-label="Vorlesen">🔊</button></div>
     <div class="skills" id="skills" role="tabpanel"></div>
-    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Oben wählen Sie, wie gespielt wird. 🔇 <b>Leise</b>: ganz ohne Ton und ohne Mikrofon (zum Beispiel unterwegs). 👂 <b>Nur hören</b>: die App spricht, das Kind tippt (bitte den Ton anmachen). 🗣️ <b>Sprechen</b>: die App spricht und das Kind antwortet auch mit 🎤; 💬 Erzählen ist das freie Gespräch. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen. Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). 🔊 liest die Spiele vor.</p>
-    <p class="row"><a id="adminLink" href="/admin.html" hidden><button>Admin</button></a><button id="logoutBtn">Abmelden</button></p>
+    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Oben wählt ihr, wie gespielt wird. 🔇 <b>Leise</b>: ganz ohne Ton und ohne Mikrofon (zum Beispiel unterwegs). 🔊 <b>Nur hören</b>: die App spricht, das Kind tippt (bitte den Ton anmachen). 🎤 <b>Sprechen</b>: die App spricht und das Kind antwortet auch mit 🎤; 💬 Erzählen ist das freie Gespräch. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen. Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). 🔊 liest die Spiele vor. Admin und Abmelden: ⚙︎ lange drücken.</p>
+    <!-- Parent menu: opens only on a long press so the child does not log out by accident. -->
+    <button id="gear" class="gear" aria-label="Einstellungen (lange drücken)">⚙︎</button>
+    <div id="parentMenu" class="card" hidden>
+      <div class="row"><a id="adminLink" href="/admin.html" hidden><button>Admin</button></a><button id="logoutBtn">Abmelden</button><button id="closeMenu">Schließen</button></div>
+    </div>
   </section>
 
   <section id="play" class="games" hidden>
@@ -822,6 +826,7 @@ function showTab(m) {
   mode = m;
   try { localStorage.setItem("gamesTab", m); } catch {}
   for (const t of document.querySelectorAll(".tabs button")) t.setAttribute("aria-selected", String(t.dataset.mode === m));
+  $("readPick").hidden = m === "quiet"; // Leise: really nothing that speaks
   const box = $("skills");
   box.replaceChildren();
   for (const s of gamesOf(m, allSkills)) {
@@ -839,6 +844,11 @@ function showTab(m) {
 }
 for (const t of document.querySelectorAll(".tabs button")) t.onclick = () => { stopAudio(); showTab(t.dataset.mode); };
 $("logoutBtn").onclick = () => logout();
+let pressTimer;
+$("gear").addEventListener("pointerdown", () => { pressTimer = setTimeout(() => { $("parentMenu").hidden = false; }, 800); });
+for (const ev of ["pointerup", "pointerleave", "pointercancel"]) $("gear").addEventListener(ev, () => clearTimeout(pressTimer));
+$("gear").addEventListener("contextmenu", (e) => e.preventDefault());
+$("closeMenu").onclick = () => { $("parentMenu").hidden = true; };
 
 (async () => {
   let me;
