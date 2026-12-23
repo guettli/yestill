@@ -57,7 +57,8 @@ type gameTask struct {
 	Shadow bool `json:"shadow,omitempty"`
 	// Row is a pattern of pictures; the empty frame after it is what comes next (silent).
 	Row []string `json:"row,omitempty"`
-	// Memory cards, face down: the child finds the pairs. The page answers "done" when all are found.
+	// Memory cards, face down: the child finds the pairs. When all are found the page answers
+	// "done", or "tried" after more mismatches than pairs allow.
 	Memory []string `json:"memory,omitempty"`
 	// Question is the part of a long prompt that 🔁 repeats (stories).
 	Question string       `json:"question,omitempty"`

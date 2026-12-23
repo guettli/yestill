@@ -213,14 +213,14 @@ var memoryPictures = map[string][]string{
 	"Spielsachen": {"⚽", "🧸", "📖", "🎈", "🎁", "🎨", "🥁", "🛴"},
 }
 
-// memoryTried is the page's answer after more mismatches than pairs (see answerTask).
+// memoryTried is the page's answer after as many mismatches as pairs or more (see answerTask).
 const memoryTried = "tried"
 
 // memoryPairs per level: 3 pairs (6 cards), 4 pairs (8), 6 pairs (12).
 var memoryPairs = []int{0, 3, 4, 6}
 
-// memoryTask lays out the pairs of a theme, shuffled. Finding them all is always a success: the
-// page answers "done" (no wrong answer; a memory game is play, not a test).
+// memoryTask lays out the pairs of a theme, shuffled. Finding them all is always a success (no
+// wrong answer; a memory game is play): "done", or "tried" (helped) after many mismatches.
 func memoryTask(level int, theme string) gameTask {
 	pics := memoryPictures[theme]
 	if pics == nil {

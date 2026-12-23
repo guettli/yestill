@@ -48,13 +48,13 @@
   .topic { position: relative; }
   .topic .badge { position: absolute; top: 6px; right: 8px; font-size: 1.1rem; }
   /* Paare finden: cards face down (accent color), a tap turns one up. */
-  .memory { --c: min(calc((100vw - 40px) / var(--cols) - 10px), 150px); display: grid;
+  .memory { --c: min(calc((100vw - 40px) / var(--cols) - 10px), calc((100vh - 200px) / var(--rows) - 10px), 150px); display: grid;
     grid-template-columns: repeat(var(--cols), var(--c)); gap: 10px; justify-content: center; }
   .mcard { width: var(--c); height: var(--c); font-size: calc(var(--c) * .55); line-height: 1; padding: 0;
     border-radius: 14px; border: 3px solid transparent; background: var(--accent); transition: transform .2s, background .2s; touch-action: manipulation; }
   .mcard.up { background: var(--card); border-color: var(--border); }
   /* A found pair: green, clearly not just "open right now". */
-  .mcard.found { border-color: var(--accent); background: rgba(47,158,68,.22); }
+  .mcard.found { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--card)); }
   .mcard.pop { transform: scale(1.08); }
   .silent-row { display: flex; align-items: center; gap: 24px; }
   .frame { width: min(26vw, 150px); height: min(26vw, 150px); border: 5px dashed var(--border); border-radius: 24px;
@@ -635,7 +635,9 @@ const memory = { locked: true, first: null, left: 0, misses: 0 };
 function memoryGrid(cards) {
   const g = document.createElement("div");
   g.className = "memory";
-  g.style.setProperty("--cols", cards.length <= 6 ? 3 : 4);
+  const cols = cards.length <= 6 ? 3 : 4;
+  g.style.setProperty("--cols", cols);
+  g.style.setProperty("--rows", Math.ceil(cards.length / cols)); // phone landscape: no scrolling
   memory.locked = true; memory.first = null; memory.left = cards.length / 2; memory.misses = 0;
   for (const e of cards) {
     const b = document.createElement("button");
@@ -664,7 +666,7 @@ async function memoryTap(b) {
       memory.locked = true;
       await sleep(700); // see the last pair
       // Many cards turned in vain: "tried" (helped), so bigger boards wait until it goes well.
-      if (current && current.key === key) choose(memory.misses <= current.memory.length / 2 ? "done" : "tried");
+      if (current && current.key === key) choose(memory.misses < current.memory.length / 2 ? "done" : "tried");
     }
     return;
   }

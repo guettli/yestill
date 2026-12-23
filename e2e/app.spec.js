@@ -297,7 +297,12 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator(".mcard.up")).toHaveCount(6); // the peek
   await expect(kid.locator("#choices")).toBeHidden();
   await expect(kid.locator(".dot")).toHaveCount(3);
-  await kid.locator(".mcard").nth(1).click(); // a tap during the peek does nothing
+  // While the page shows the first pair, a tap does nothing.
+  await expect(kid.locator(".mcard.hint")).toHaveCount(1, { timeout: 10_000 }); // a card of the pair glows
+  const first = await kid.locator(".mcard").evaluateAll((bs) => bs.map((b) => b.dataset.e));
+  const notPair = first.findIndex((e) => e !== first[0]);
+  await kid.locator(".mcard").nth(notPair).click();
+  await expect(kid.locator(".mcard").nth(notPair)).not.toHaveClass(/up/);
   for (let board = 0; board < 3; board++) {
     if (board === 0) await expect(kid.locator(".mcard.found")).toHaveCount(2, { timeout: 15_000 }); // the shown pair
     else await expect(kid.locator(".mcard.up")).toHaveCount(0, { timeout: 15_000 });
@@ -309,6 +314,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
       await kid.locator(".mcard").nth(a).click();
       await kid.locator(".mcard").nth(b).click();
       await kid.locator(".mcard").nth(c).click();
+      await expect(kid.locator(".mcard").nth(c)).not.toHaveClass(/up/);
       await expect(kid.locator(".mcard.up:not(.found)")).toHaveCount(2);
       await expect(kid.locator(".mcard.up:not(.found)")).toHaveCount(0, { timeout: 5_000 });
     }

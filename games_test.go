@@ -1269,6 +1269,28 @@ func TestMemoryGame(t *testing.T) {
 	if len(cards) != 3 || helped != 1 {
 		t.Errorf("cards: %+v", cards)
 	}
+	// "done" moves a card up (box 3 opens the next level only after a later "done"); "tried"
+	// sends it back to box 1, also from box 2.
+	task, _ := buildTask("memory:1:Essen", time.Now())
+	now := time.Now()
+	u, _ = newUser(t, a, "kid2") // no cards yet
+	for i, step := range []struct {
+		outcome string
+		box     int
+	}{{answerRight, 2}, {answerHelped, 1}, {answerRight, 2}, {answerRight, 3}, {answerHelped, 1}} {
+		if err := a.db.recordAnswer(u.ID, task, "x", step.outcome, false, now); err != nil {
+			t.Fatal(err)
+		}
+		cards, _ := a.db.gameCards(u.ID)
+		for _, c := range cards {
+			if c.Key == task.Key && c.Box != step.box {
+				t.Errorf("step %d (%s): box %d, want %d", i, step.outcome, c.Box, step.box)
+			}
+			if c.Key == task.Key && c.Lapses != 0 {
+				t.Errorf("tried is no lapse")
+			}
+		}
+	}
 	// Not in mixed rounds.
 	for i := 0; i < 200; i++ {
 		if k := chooseNext(&gameSession{}, nil, time.Now(), "", false); strings.HasPrefix(k, "memory:") {

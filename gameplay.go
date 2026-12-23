@@ -69,7 +69,12 @@ func (s *store) recordAnswer(userID int64, t gameTask, choice, outcome string, r
 		return err
 	}
 	var due string
-	if outcome == answerHelped {
+	if outcome == answerHelped && t.Memory != nil {
+		// Memory is helped only when many cards were turned in vain ("tried"): back to box 1, so
+		// random tapping never opens the bigger boards (a miss it is not: no lapse).
+		box = 1
+		due = now.Add(boxIntervals[box]).UTC().Format(time.RFC3339)
+	} else if outcome == answerHelped {
 		if box < 2 {
 			box++
 		}
