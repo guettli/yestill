@@ -289,6 +289,36 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#choices")).not.toHaveClass(/locked/, { timeout: 10_000 }); // after the beat
   await kid.locator(".gchoice.hint").click();
   await expect(kid.locator(".pattern .frame.filled")).toBeVisible();
+  // "Paare finden": the cards are face up for a moment, then face down; two different ones turn
+  // back, a pair stays up. Three boards, then the end.
+  await kid.goto("/games.html");
+  await kid.locator(".topic", { hasText: "Paare finden" }).click();
+  await expect(kid.locator(".mcard")).toHaveCount(6);
+  await expect(kid.locator(".mcard.up")).toHaveCount(6); // the peek
+  await expect(kid.locator("#choices")).toBeHidden();
+  await expect(kid.locator(".mcard.up")).toHaveCount(0, { timeout: 10_000 });
+  for (let board = 0; board < 3; board++) {
+    await expect(kid.locator(".mcard.up")).toHaveCount(0, { timeout: 10_000 });
+    const es = await kid.locator(".mcard").evaluateAll((bs) => bs.map((b) => b.dataset.e));
+    if (board === 0) { // two different cards turn back
+      const other = es.findIndex((e) => e !== es[0]);
+      await kid.locator(".mcard").nth(0).click();
+      await kid.locator(".mcard").nth(other).click();
+      await expect(kid.locator(".mcard.up")).toHaveCount(2);
+      await expect(kid.locator(".mcard.up")).toHaveCount(0, { timeout: 5_000 });
+    }
+    const done = new Set();
+    for (let i = 0; i < es.length; i++) {
+      if (done.has(i)) continue;
+      const j = es.findIndex((e, k) => k > i && e === es[i]);
+      done.add(i); done.add(j);
+      await kid.locator(".mcard").nth(i).click();
+      await kid.locator(".mcard").nth(j).click();
+      await expect(kid.locator(".mcard").nth(j)).toHaveClass(/found/);
+    }
+    if (board < 2) await expect(kid.locator(".mcard.found")).toHaveCount(0, { timeout: 10_000 }); // the next board
+  }
+  await expect(kid.locator("#end")).toBeVisible({ timeout: 15_000 });
 
   // Naming: say the word; the written words are a help.
   await kid.goto("/games.html");

@@ -24,7 +24,7 @@ func TestEveryTaskIsValid(t *testing.T) {
 			for _, it := range items {
 				for range 5 { // distractors are random
 					task, ok := buildTask(cardKey(s.ID, level, it), now)
-					if !ok || task.Prompt == "" || task.said == "" || len(task.Choices) < 2 && !task.repeat {
+					if !ok || task.Prompt == "" || task.said == "" || len(task.Choices) < 2 && !task.repeat && task.Memory == nil {
 						t.Fatalf("%s/%d/%s: %+v", s.ID, level, it, task)
 					}
 					found, ids := 0, map[string]bool{}
@@ -1199,5 +1199,62 @@ func TestRoundEndWords(t *testing.T) {
 	}
 	if roundWord(gameTask{Key: "benennen:1:Pferd"}) != "Pferd" || roundWord(gameTask{Key: "hoeren:2:rot"}) != "" {
 		t.Error("roundWord")
+	}
+}
+
+// "Paare finden": pairs of one theme, shuffled; three boards per round; no demo glow.
+func TestMemoryGame(t *testing.T) {
+	for level, pairs := range map[int]int{1: 3, 2: 4, 3: 6} {
+		for _, theme := range memoryThemes {
+			task := memoryTask(level, theme)
+			count := map[string]int{}
+			for _, e := range task.Memory {
+				count[e]++
+			}
+			if len(task.Memory) != 2*pairs || len(count) != pairs || !task.Silent || task.answer != "done" {
+				t.Fatalf("level %d %s: %+v", level, theme, task)
+			}
+			for e, n := range count {
+				if n != 2 || !contains(memoryPictures[theme], e) {
+					t.Errorf("%s: %d times", e, n)
+				}
+			}
+		}
+	}
+	a := testApp(t)
+	_, c := newUser(t, a, "kid")
+	h := a.routes()
+	q := "?new=1&skill=memory"
+	for i := 0; ; i++ {
+		rec := do(t, h, httptest.NewRequest(http.MethodGet, "/api/game/next"+q, nil), c)
+		q = "?skill=memory"
+		var n map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &n)
+		if n["done"] == true {
+			if i != 3 {
+				t.Fatalf("round ended after %d boards", i)
+			}
+			break
+		}
+		if i >= 3 || n["of"] != float64(3) || n["demo"] != nil {
+			t.Fatalf("board %d: %s", i, rec.Body)
+		}
+		task := n["task"].(map[string]any)
+		if len(task["memory"].([]any)) != 6 {
+			t.Fatalf("level 1 has 6 cards: %v", task["memory"])
+		}
+		body, _ := json.Marshal(map[string]string{"key": task["key"].(string), "choice": "done"})
+		rec = do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/answer", strings.NewReader(string(body))), c)
+		var res map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &res)
+		if res["correct"] != true {
+			t.Fatalf("answer: %s", rec.Body)
+		}
+	}
+	// Not in mixed rounds.
+	for i := 0; i < 200; i++ {
+		if k := chooseNext(&gameSession{}, nil, time.Now(), "", false); strings.HasPrefix(k, "memory:") {
+			t.Fatal("memory in a mixed round")
+		}
 	}
 }

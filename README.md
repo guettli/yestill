@@ -59,6 +59,7 @@ Bericht in einer eigenen Spalte.
 | 🔍 Gleiches finden | Ein Bild, darunter drei (Stufe 2: vier) Bilder: das gleiche antippen |
 | 👤 Schatten | Ein schwarzer Umriss: zu welchem Bild gehört er? Danach wird er bunt |
 | 🔁 Muster | 🍎🍌🍎🍌 und ein leerer Rahmen: was kommt als Nächstes? (Stufe 2: 🍎🍎🍌🍎🍎) |
+| 🃏 Paare finden | Memory: erst liegen alle Karten kurz offen, dann verdeckt; zwei gleiche finden. 3 Paare (Stufe 2: 4, Stufe 3: 6), drei Spielfelder pro Runde, immer ein Erfolg |
 | 🎨 Farben finden | 🔴 und Apfel, Banane, Gurke: was ist rot? (Stufe 2 auch orange und lila) |
 
 Auf der Spielauswahl zeigt jedes Spiel, was es braucht: 🔇 ohne Ton, 🔊 mit Ton, 🎤 mit Ton und

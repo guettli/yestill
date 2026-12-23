@@ -47,6 +47,14 @@
   .group { font-size: 1.3rem; margin: 6px 0 -6px; }
   .topic { position: relative; }
   .topic .badge { position: absolute; top: 6px; right: 8px; font-size: 1.1rem; }
+  /* Paare finden: cards face down (accent color), a tap turns one up. */
+  .memory { --c: min(calc((100vw - 40px) / var(--cols) - 10px), 110px); display: grid;
+    grid-template-columns: repeat(var(--cols), var(--c)); gap: 10px; justify-content: center; }
+  .mcard { width: var(--c); height: var(--c); font-size: calc(var(--c) * .55); line-height: 1; padding: 0;
+    border-radius: 14px; border: 3px solid transparent; background: var(--accent); transition: transform .2s, background .2s; }
+  .mcard.up { background: var(--card); border-color: var(--border); }
+  .mcard.found { border-color: var(--accent); }
+  .mcard.pop { transform: scale(1.08); }
   .silent-row { display: flex; align-items: center; gap: 24px; }
   .frame { width: min(26vw, 150px); height: min(26vw, 150px); border: 5px dashed var(--border); border-radius: 24px;
     display: flex; align-items: center; justify-content: center; font-size: min(20vw, 110px); line-height: 1; }
@@ -298,7 +306,8 @@ async function next(fresh) {
   v.innerHTML = "";
   const silent = !!current.silent;
   $("prompt").hidden = silent; $("again").hidden = silent;
-  if (silent && current.row) { // a pattern and the empty frame for what comes next
+  if (silent && current.memory) v.appendChild(memoryGrid(current.memory));
+  else if (silent && current.row) { // a pattern and the empty frame for what comes next
     const row = document.createElement("div");
     row.className = "pattern";
     row.style.setProperty("--n", current.row.length);
@@ -358,6 +367,18 @@ async function next(fresh) {
       }
       $("frame").classList.add("hint");
       setTimeout(() => $("frame") && $("frame").classList.remove("hint"), 1500);
+    }
+    if (current.memory) { // all cards face up for a moment (that is how it works), then face down
+      box.hidden = true; // the board answers itself ("done") when all pairs are found
+      box.classList.remove("locked", "waiting");
+      const key = current.key, cards = [...$("visual").querySelectorAll(".mcard")];
+      cards.forEach(turnUp);
+      await sleep(1500 + 250 * cards.length);
+      if (!current || current.key !== key) return;
+      cards.forEach(turnDown);
+      memory.locked = false;
+      promptPlaying = false;
+      return;
     }
     box.classList.remove("locked", "waiting");
     const demo = data.demo && [...box.children].find((b) => b.dataset.id === data.demo);
@@ -599,6 +620,46 @@ async function showResultInner(res) {
   next(false);
 }
 
+// ---- Paare finden (memory): the page turns the cards; when all pairs are found it answers "done".
+const memory = { locked: true, first: null, left: 0 };
+function memoryGrid(cards) {
+  const g = document.createElement("div");
+  g.className = "memory";
+  g.style.setProperty("--cols", cards.length <= 6 ? 3 : 4);
+  memory.locked = true; memory.first = null; memory.left = cards.length / 2;
+  for (const e of cards) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "mcard"; b.dataset.e = e;
+    b.setAttribute("aria-label", "Karte");
+    b.onclick = () => memoryTap(b);
+    g.appendChild(b);
+  }
+  return g;
+}
+function turnUp(b) { b.classList.add("up"); b.textContent = b.dataset.e; }
+function turnDown(b) { b.classList.remove("up"); b.textContent = ""; }
+async function memoryTap(b) {
+  if (memory.locked || b.classList.contains("up") || !current || !current.memory) return;
+  turnUp(b);
+  if (!memory.first) { memory.first = b; return; }
+  const a = memory.first, key = current.key;
+  memory.first = null;
+  if (a.dataset.e === b.dataset.e) { // a pair: it stays up
+    for (const x of [a, b]) { x.classList.add("found", "pop"); setTimeout(() => x.classList.remove("pop"), 300); }
+    if (--memory.left === 0) {
+      memory.locked = true;
+      await sleep(700); // see the last pair
+      if (current && current.key === key) choose("done");
+    }
+    return;
+  }
+  memory.locked = true; // not a pair: look at both, then they turn back
+  await sleep(1100);
+  if (!current || current.key !== key) return;
+  turnDown(a); turnDown(b);
+  memory.locked = false;
+}
+
 // fillFrame puts the right picture into the empty frame, or colors the shadow.
 function fillFrame(id) {
   if (!current || !current.silent) return;
@@ -677,7 +738,7 @@ window.feedbackOpened = () => {
 // What the feedback button sends along: the current task.
 window.feedbackContext = () => ({
   skill,
-  task: current ? { key: current.key, prompt: current.prompt, big: current.big, row: current.row, choices: current.choices.map((c) => c.label) } : null,
+  task: current ? { key: current.key, prompt: current.prompt, big: current.big, row: current.row, memory: current.memory, choices: current.choices.map((c) => c.label) } : null,
   screen: !$("play").hidden ? "Aufgabe" : !$("end").hidden ? "Ende der Runde" : "Auswahl",
   heard: $("heard").textContent,
 });

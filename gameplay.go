@@ -350,7 +350,11 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	// No microphone: no naming tasks. Mixed rounds: at most two of them.
 	noSpeak := r.URL.Query().Get("mic") == "0" || only == "" && sess.speakCount >= 2
 	// A round ends after its tasks, or early after three misses in a row (stop while it's fun).
-	if sess.count >= gameSessionLength || sess.missesRow >= 3 {
+	of := gameSessionLength
+	if s := skillByID(only); s != nil && s.roundLength > 0 {
+		of = s.roundLength // Memory: a few boards, each takes a while
+	}
+	if sess.count >= of || sess.missesRow >= 3 {
 		words := append([]string{}, sess.words...)
 		a.games.mu.Unlock()
 		writeJSON(w, map[string]any{"done": true, "words": a.roundWords(r, u, words)})
@@ -401,12 +405,13 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 				isNew = false
 			}
 		}
-		demo := isNew && !sess.explained["demo:"+t.Skill]
+		// Memory has no answer to show: its cards are shown face up at the start instead.
+		demo := isNew && !sess.explained["demo:"+t.Skill] && t.Memory == nil
 		if demo {
 			sess.explained["demo:"+t.Skill] = true
 		}
 		sess.demoKey = ""
-		out := map[string]any{"task": t, "count": count, "of": gameSessionLength}
+		out := map[string]any{"task": t, "count": count, "of": of}
 		if demo {
 			sess.demoKey = t.Key
 			out["demo"] = t.answer
@@ -420,7 +425,7 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	a.games.mu.Unlock()
 	loc := localeFor(u.Lang)
 	prompt := a.gameSay(r, u, loc.voice(u.Tempo), t.Prompt)
-	out := map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": gameSessionLength, "howto": how}
+	out := map[string]any{"task": t, "audio": prompt.Audio, "count": count, "of": of, "howto": how}
 	if explain { // the first time in this round: spoken before the question
 		out["howtoAudio"] = a.gameSay(r, u, loc.voice(u.Tempo), spokenHowto(how)).Audio
 	}

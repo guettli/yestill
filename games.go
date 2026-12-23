@@ -57,6 +57,8 @@ type gameTask struct {
 	Shadow bool `json:"shadow,omitempty"`
 	// Row is a pattern of pictures; the empty frame after it is what comes next (silent).
 	Row []string `json:"row,omitempty"`
+	// Memory cards, face down: the child finds the pairs. The page answers "done" when all are found.
+	Memory []string `json:"memory,omitempty"`
 	// Question is the part of a long prompt that 🔁 repeats (stories).
 	Question string       `json:"question,omitempty"`
 	Choices  []gameChoice `json:"choices"`
@@ -94,6 +96,8 @@ type gameSkill struct {
 	// targetItems, if set, are more items of a level that only come for a child who practises
 	// them (target words): make must handle them too.
 	targetItems func(level int) []string
+	// roundLength is the number of tasks in a round of this game alone (default gameSessionLength).
+	roundLength int
 }
 
 // Leitner intervals per box (box 1 = not yet solved / just missed).
