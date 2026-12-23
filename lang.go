@@ -167,14 +167,9 @@ Schreib auf Deutsch:
   Angetippte Bilder und Themen-Knöpfe hat das Kind nicht gesagt: nicht in new_words, und eine angetippte Antwort
   ist keine sichere Tatsache.
   Wörter, die nach Erkennungsfehlern aussehen, weglassen.`,
+		// One start card (the app greets the child); the other topic cards were the old start page.
 		Topics: []topic{
 			{ID: "hallo", Emoji: "👋", Label: "Hallo", Prompt: "Begrüße das Kind mit seinem Namen und sag etwas Fröhliches."},
-			{ID: "heute", Emoji: "☀️", Label: "Heute", Prompt: "Wenn die Eltern etwas über heute oder gestern erzählt haben, biete daraus zwei Dinge als Entweder-oder-Frage mit Bildern an. " +
-				"Sonst zwei Dinge, die laut dem, was du über das Kind weißt, heute passiert sein können. Frag nicht offen, was es gemacht hat."},
-			{ID: "tiere", Emoji: "🐶", Label: "Tiere", Prompt: "Wähle ein Tier, das das Kind kennt oder mag, und mach das Tiergeräusch."},
-			{ID: "essen", Emoji: "🍝", Label: "Essen", Prompt: "Wähle ein Essen, das das Kind mag, und zeig, wie lecker es ist."},
-			{ID: "spielen", Emoji: "⚽", Label: "Spielen", Prompt: "Wähle ein Spiel oder Spielzeug, das das Kind mag."},
-			{ID: "familie", Emoji: "🏠", Label: "Familie", Prompt: "Nenne nur Menschen oder Tiere, die du aus dem Profil kennst, sonst sprich allgemein über Mama oder Papa. Erfinde keine Namen."},
 		},
 		PhotoTopic: topic{ID: "foto", Emoji: "📷", Label: "Foto"},
 		PhotoFormat: "[Das Kind hat das Foto von %s angetippt (du siehst es). Die Eltern schreiben dazu: „%s“ " +

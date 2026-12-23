@@ -44,9 +44,14 @@
   .gchoice .e.dots { font-size: 26px; letter-spacing: 2px; max-width: 110px; line-height: 1.2; }
   .scene { position: relative; width: 140px; height: 140px; overflow: hidden; }
   .scene span { position: absolute; line-height: 1; }
-  .group { font-size: 1.3rem; margin: 6px 0 -6px; }
-  .topic { position: relative; }
-  .topic .badge { position: absolute; top: 6px; right: 8px; font-size: 1.1rem; }
+  /* The start page: three tabs, by what the games need. */
+  .tabs { display: flex; gap: 8px; width: 100%; max-width: 520px; }
+  .tabs button { flex: 1; padding: 10px 4px; border-radius: 16px; font-size: 1.05rem; font-weight: 700;
+    display: flex; flex-direction: column; align-items: center; gap: 2px; touch-action: manipulation;
+    border: 3px solid var(--border); background: var(--card); color: var(--fg); }
+  .tabs button .ti { font-size: 1.8rem; line-height: 1; }
+  .tabs button[aria-selected="true"] { border-color: var(--accent); background: rgba(47,158,68,.18); }
+  .tabs button, .tabs span { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   /* Paare finden: cards face down (accent color), a tap turns one up. */
   .memory { --c: min(calc((100vw - 40px) / var(--cols) - 10px), calc((100vh - 150px) / var(--rows) - 10px), 150px); display: grid;
     grid-template-columns: repeat(var(--cols), var(--c)); gap: 10px; justify-content: center; }
@@ -90,7 +95,7 @@
 <body>
 <main>
   <div class="topbar">
-    <a href="/talk.html"><button aria-label="Zurück zum Sprechen">🏠</button></a>
+    <a href="/games.html"><button aria-label="Zur Auswahl">🏠</button></a>
     <div class="dots" id="dots"></div>
     <span class="row" style="gap:8px">
       <button id="explain" aria-label="Wie geht das?" hidden>❓</button>
@@ -99,12 +104,15 @@
   </div>
 
   <section id="pick" class="games">
+    <div class="tabs" role="tablist" aria-label="Wie gespielt wird">
+      <button role="tab" data-mode="quiet" aria-selected="false"><span class="ti">🔇</span>Leise</button>
+      <button role="tab" data-mode="listen" aria-selected="false"><span class="ti">👂</span>Nur hören</button>
+      <button role="tab" data-mode="speak" aria-selected="false"><span class="ti">🗣️</span>Sprechen</button>
+    </div>
     <div class="prompt">Was möchtest du spielen? <button id="readPick" class="hint" aria-label="Vorlesen">🔊</button></div>
-    <h2 class="group">🔊 Mit Ton</h2>
-    <div class="skills" id="skills"></div>
-    <h2 class="group">🔇 Ohne Ton</h2>
-    <div class="skills" id="silentSkills"></div>
-    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: 🔊 Diese Spiele sprechen, bitte den Ton anmachen; bei 🎤 antwortet das Kind auch durch Sprechen. 🔇 Diese Spiele gehen ganz ohne Ton und ohne Mikrofon (zum Beispiel unterwegs). Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). 🔊 liest die Spiele vor. Am Anfang am besten zusammen spielen, zum Beispiel mit 👂 Zuhören. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen.</p>
+    <div class="skills" id="skills" role="tabpanel"></div>
+    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Oben wählen Sie, wie gespielt wird. 🔇 <b>Leise</b>: ganz ohne Ton und ohne Mikrofon (zum Beispiel unterwegs). 👂 <b>Nur hören</b>: die App spricht, das Kind tippt (bitte den Ton anmachen). 🗣️ <b>Sprechen</b>: die App spricht und das Kind antwortet auch mit 🎤; 💬 Erzählen ist das freie Gespräch. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen. Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). 🔊 liest die Spiele vor.</p>
+    <p class="row"><a id="adminLink" href="/admin.html" hidden><button>Admin</button></a><button id="logoutBtn">Abmelden</button></p>
   </section>
 
   <section id="play" class="games" hidden>
@@ -123,7 +131,7 @@
     <div class="stars" id="stars"></div>
     <div class="row">
       <button class="primary" id="more" style="font-size:1.4rem;padding:14px 24px">🎲 Noch eine Runde</button>
-      <a href="/talk.html"><button style="font-size:1.4rem;padding:14px 24px">🎤 Sprechen</button></a>
+      <a href="/games.html"><button style="font-size:1.4rem;padding:14px 24px">🏠 Andere Spiele</button></a>
     </div>
     <!-- Below the buttons: on a phone, what to tap next stays on the screen. -->
     <div class="words" id="words" hidden></div>
@@ -144,7 +152,9 @@ function loadCues() {
   if (!cuesLoading) cuesLoading = api("/api/game/cues").then((c) => { cues = c; }).catch(() => { cuesLoading = null; });
   return cuesLoading;
 }
-const hasMic = () => !!(window.MediaRecorder && navigator.mediaDevices) && !micDenied;
+// The tab: "quiet" (silent games), "listen" (the app speaks, no microphone) or "speak".
+let mode = "speak";
+const hasMic = () => mode === "speak" && !!(window.MediaRecorder && navigator.mediaDevices) && !micDenied;
 
 function audioCtx() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -796,30 +806,51 @@ $("readPick").onclick = async () => {
   } finally { reading = false; }
 };
 
-(async () => {
-  try {
-    const me = await api("/api/me");
-    if (!me.approved) { location.href = "/"; return; }
-  } catch { location.href = "/"; return; }
-  const skills = await api("/api/game/skills").catch(() => []);
-  const all = [{ id: "", emoji: "🎲", label: "Alles gemischt" }, ...skills]; // the label as mixedLabel in gameplay.go
-  for (const s of all) {
+// The games of a tab. Leise: the silent games. Nur hören: the games the child answers by tapping
+// (no microphone). Sprechen: talking (💬 Erzählen), the speaking games, then all others, which
+// may also be answered with 🎤.
+const talkCard = { id: "talk", emoji: "💬", label: "Erzählen", href: "/talk.html" };
+function gamesOf(m, skills) {
+  const mixed = { id: "", emoji: "🎲", label: "Alles gemischt" }; // the label as mixedLabel in gameplay.go
+  if (m === "quiet") return skills.filter((s) => s.silent);
+  const sound = skills.filter((s) => !s.silent);
+  if (m === "listen") return [mixed, ...sound.filter((s) => !s.speak)];
+  return [talkCard, mixed, ...sound.filter((s) => s.speak), ...sound.filter((s) => !s.speak)];
+}
+let allSkills = [];
+function showTab(m) {
+  mode = m;
+  try { localStorage.setItem("gamesTab", m); } catch {}
+  for (const t of document.querySelectorAll(".tabs button")) t.setAttribute("aria-selected", String(t.dataset.mode === m));
+  const box = $("skills");
+  box.replaceChildren();
+  for (const s of gamesOf(m, allSkills)) {
     skillInfo[s.id] = s;
-    const box = s.silent ? $("silentSkills") : $("skills");
-    const b = document.createElement("button");
+    const b = document.createElement(s.href ? "a" : "button");
     b.className = "topic";
     b.dataset.skill = s.id;
+    if (s.href) b.href = s.href;
     b.innerHTML = `<span class="topic-emoji"></span><span class="topic-label"></span>`;
     b.querySelector(".topic-emoji").textContent = s.emoji;
     b.querySelector(".topic-label").textContent = s.label;
-    const badge = document.createElement("span"); // which games need sound or a microphone
-    badge.className = "badge";
-    badge.textContent = s.silent ? "🔇" : s.speak || s.id === "" ? "🎤" : "🔊"; // mixed rounds also ask to speak
-    badge.title = s.silent ? "Ohne Ton" : s.speak ? "Mit Ton, Antwort durch Sprechen" : "Mit Ton";
-    b.appendChild(badge);
-    b.onclick = () => { audioCtx(); stopAudio(); skill = s.id; rightCount = 0; loadCues(); next(true); };
+    if (!s.href) b.onclick = () => { audioCtx(); stopAudio(); skill = s.id; rightCount = 0; loadCues(); next(true); };
     box.appendChild(b);
   }
+}
+for (const t of document.querySelectorAll(".tabs button")) t.onclick = () => { stopAudio(); showTab(t.dataset.mode); };
+$("logoutBtn").onclick = () => logout();
+
+(async () => {
+  let me;
+  try {
+    me = await api("/api/me");
+    if (!me.approved) { location.href = "/"; return; }
+  } catch { location.href = "/"; return; }
+  $("adminLink").hidden = !me.isAdmin;
+  allSkills = await api("/api/game/skills").catch(() => []);
+  let tab = "speak";
+  try { tab = localStorage.getItem("gamesTab") || tab; } catch {}
+  showTab(["quiet", "listen", "speak"].includes(tab) ? tab : "speak");
 })();
 </script>
 </body>

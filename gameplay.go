@@ -471,6 +471,9 @@ const mixedLabel = "Alles gemischt"
 
 const pickQuestion = "Was möchtest du spielen?"
 
+// talkLabel is the start page's card for the conversation (talk.html), as in games.html.
+const talkLabel = "Erzählen"
+
 // gameCueTexts are short sentences the games page plays itself.
 var gameCueTexts = map[string]string{
 	"tap":      "Tipp drauf!",                                 // after a miss: tap the right answer
@@ -499,6 +502,7 @@ func (a *app) gamePickerCues(w http.ResponseWriter, r *http.Request, u *user) {
 	for _, s := range gameSkills {
 		out["skill:"+s.ID] = a.gameSay(r, u, voice, s.Label).Audio
 	}
+	out["skill:talk"] = a.gameSay(r, u, voice, talkLabel).Audio // 💬 Erzählen: the conversation
 	writeJSON(w, out)
 }
 

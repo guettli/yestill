@@ -556,12 +556,12 @@ func TestTopicCardStartsConversation(t *testing.T) {
 	f := newFakeAI()
 	a.talk = newTalker(a.cfg, f, f, recordingChat{got: &got})
 	u, c := newUser(t, a, "kid")
-	rec := do(t, a.routes(), formRequest(t, map[string]string{"topic": "tiere"}), c)
+	rec := do(t, a.routes(), formRequest(t, map[string]string{"topic": "hallo"}), c)
 	evs := events(t, rec.Body.String())
-	if evs[0].Type != "user" || evs[0].Text != "🐶 Tiere" {
+	if evs[0].Type != "user" || evs[0].Text != "👋 Hallo" {
 		t.Fatalf("events: %+v", evs)
 	}
-	if !strings.Contains(got.User, "„Tiere“") || !strings.Contains(got.User, "Tier") {
+	if !strings.Contains(got.User, "„Hallo“") || !strings.Contains(got.User, "Begrüße") {
 		t.Fatalf("model input: %q", got.User)
 	}
 	lines, _ := a.db.transcript(u.ID, 10)

@@ -30,7 +30,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await admin.click("text=Einrichtungs-Code");
   await admin.fill("#setupToken", "e2e-token");
   await admin.click("#register");
-  await expect(admin).toHaveURL(/talk\.html/);
+  await expect(admin).toHaveURL(/games\.html/); // the games are the start page
   await expect(admin.locator("#adminLink")).not.toHaveAttribute("hidden");
 
   // Setup page: the self-test checks voice, speech recognition and AI.
@@ -63,9 +63,11 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await card2.locator("[data-act=save]").click();
   await expect(card2.locator(".saved")).toHaveText("gespeichert");
 
-  // Child starts with a topic card.
+  // The start page: the games, in three tabs. Sprechen first, with 💬 Erzählen (the conversation).
   await kid.reload();
-  await expect(kid).toHaveURL(/talk\.html/);
+  await expect(kid).toHaveURL(/games\.html/);
+  await expect(kid.locator(".tabs [aria-selected=true]")).toContainText("Sprechen");
+  await expect(kid.locator("#skills .topic").first()).toContainText("Erzählen");
   if (process.env.SCREENSHOTS) {
     await kid.setViewportSize({ width: 1024, height: 768 });
     await kid.screenshot({ path: `${process.env.SCREENSHOTS}/start-tablet.png` });
@@ -73,6 +75,9 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
     await kid.screenshot({ path: `${process.env.SCREENSHOTS}/start-phone.png` });
     await kid.setViewportSize({ width: 1280, height: 720 });
   }
+  await kid.locator(".topic", { hasText: "Erzählen" }).click();
+  await expect(kid).toHaveURL(/talk\.html/);
+  await expect(kid.locator("#topics .topic")).toHaveCount(1); // one start card: the app greets the child
   await kid.locator(".topic", { hasText: "Hallo" }).click();
   await expect(kid.locator(".bubble.assistant")).toContainText("Magst du Hunde oder Katzen?");
   await expect(kid.locator("#pictureWord")).toHaveText("Hallo");
@@ -254,11 +259,21 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect.poll(() => kid.evaluate(() => window.played)).toContain("UEZFUkQ="); // Pferd's clip
   await kid.unroute("**/api/game/next**");
 
-  // Games without sound: marked on the picker, nothing spoken, no microphone button.
+  // 👂 Nur hören: the games answered by tapping, no speaking games, no microphone button.
   await kid.goto("/games.html");
-  await expect(kid.locator("#silentSkills .topic", { hasText: "Schatten" }).locator(".badge")).toHaveText("🔇");
-  await expect(kid.locator("#skills .topic", { hasText: "Was ist das?" }).locator(".badge")).toHaveText("🎤");
-  await expect(kid.locator("#skills .topic", { hasText: "Uhr" }).locator(".badge")).toHaveText("🔊");
+  await tab(kid, "Nur hören");
+  await expect(kid.locator("#skills .topic", { hasText: "Was ist das?" })).toHaveCount(0);
+  await expect(kid.locator("#skills .topic", { hasText: "Erzählen" })).toHaveCount(0);
+  await expect(kid.locator("#skills .topic", { hasText: "Schatten" })).toHaveCount(0);
+  await kid.locator(".topic", { hasText: "Uhr" }).click();
+  await expect(kid.locator("svg.clock")).toBeVisible();
+  await expect(kid.locator("#say")).toBeHidden();
+  await expect(kid.locator("#howto")).toHaveText("Schau auf die Uhr. Dann tipp auf die richtige Antwort.");
+  // 🔇 Leise: games without sound, nothing spoken, no microphone button. The tab is remembered.
+  await kid.goto("/games.html");
+  await expect(kid.locator(".tabs [aria-selected=true]")).toContainText("Nur hören");
+  await tab(kid, "Leise");
+  await expect(kid.locator("#skills .topic", { hasText: "Uhr" })).toHaveCount(0);
   await kid.locator(".topic", { hasText: "Schatten" }).click();
   await expect(kid.locator(".big.shadow")).toBeVisible();
   await expect(kid.locator("#say")).toBeHidden();
@@ -333,6 +348,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
 
   // Naming: say the word; the written words are a help.
   await kid.goto("/games.html");
+  await tab(kid, "Sprechen");
   // A question that is still being read can be cut short with "Sag es!": it listens at once.
   await kid.evaluate(() => {
     window.play = () => new Promise((resolve) => { currentSource = { stop: () => { window.__stopped = true; resolve(); } }; }); // a question that never ends
@@ -393,7 +409,7 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await kid.click("#logoutBtn");
   await expect(kid.locator("#anon")).toBeVisible();
   await kid.click("#login");
-  await expect(kid).toHaveURL(/talk\.html/);
+  await expect(kid).toHaveURL(/games\.html/);
 
   // The parents download all data of the child, then delete the child (the name confirms it).
   await admin.goto("/admin.html");
@@ -415,6 +431,12 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await kid.goto("/talk.html");
   await expect(kid).not.toHaveURL(/talk\.html/);
 });
+
+// tab switches the start page's tab (Leise, Nur hören, Sprechen).
+async function tab(page, name) {
+  await page.locator(".tabs button", { hasText: name }).click();
+  await expect(page.locator(".tabs [aria-selected=true]")).toContainText(name);
+}
 
 // fakeMic replaces the microphone with generated input while window.__clip is set: Chrome's own
 // fake microphone only beeps, which the speech detection rightly ignores.
