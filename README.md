@@ -16,7 +16,7 @@ Nach der Anmeldung kommt die Spielauswahl. Oben wählt man mit drei Tabs, wie ge
 (die App merkt sich den Tab):
 
 - **🔇 Leise:** Spiele ganz ohne Ton und ohne Mikrofon (unterwegs, im Wartezimmer).
-- **🔊 Nur hören:** Die App spricht, das Kind tippt. Kein Mikrofon, keine Sprechspiele.
+- **🎧 Nur hören:** Die App spricht, das Kind tippt. Kein Mikrofon, keine Sprechspiele.
 - **🎤 Sprechen:** 💬 Erzählen (das Gespräch mit der KI, siehe unten), 🎲 Alles gemischt, die
   Sprechspiele (Was ist das?, Nachsprechen) und alle anderen Spiele, jetzt auch mit „🎤 Sag es!“.
 

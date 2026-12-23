@@ -277,6 +277,13 @@ test("admin registers, child waits for approval, then talks", async ({ browser }
   await expect(kid.locator("#skills .topic", { hasText: "Schatten" })).toBeVisible();
   await expect(kid.locator("#skills .topic", { hasText: "Uhr" })).toHaveCount(0);
   await expect(kid.locator("#readPick")).toBeHidden(); // Leise: nothing speaks
+  // The parent menu (Admin, Abmelden) opens only on a long press.
+  await kid.locator("#gear").click();
+  await expect(kid.locator("#logoutBtn")).toBeHidden();
+  await kid.locator("#gear").click({ delay: 1200 });
+  await expect(kid.locator("#logoutBtn")).toBeVisible();
+  await kid.click("#closeMenu");
+  await expect(kid.locator("#parentMenu")).toBeHidden();
   await kid.locator(".topic", { hasText: "Schatten" }).click();
   await expect(kid.locator(".big.shadow")).toBeVisible();
   await expect(kid.locator("#say")).toBeHidden();

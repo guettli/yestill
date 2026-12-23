@@ -106,12 +106,12 @@
   <section id="pick" class="games">
     <div class="tabs" role="tablist" aria-label="Wie gespielt wird">
       <button role="tab" data-mode="quiet" aria-selected="false"><span class="ti">🔇</span>Leise</button>
-      <button role="tab" data-mode="listen" aria-selected="false"><span class="ti">🔊</span>Nur hören</button>
+      <button role="tab" data-mode="listen" aria-selected="false"><span class="ti">🎧</span>Nur hören</button>
       <button role="tab" data-mode="speak" aria-selected="false"><span class="ti">🎤</span>Sprechen</button>
     </div>
-    <div class="prompt">Was möchtest du spielen? <button id="readPick" class="hint" aria-label="Vorlesen">🔊</button></div>
+    <div class="prompt">Was möchtest du spielen? <button id="readPick" class="hint" aria-label="Vorlesen" hidden>🔊</button></div>
     <div class="skills" id="skills" role="tabpanel"></div>
-    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Oben wählt ihr, wie gespielt wird. 🔇 <b>Leise</b>: ganz ohne Ton und ohne Mikrofon (zum Beispiel unterwegs). 🔊 <b>Nur hören</b>: die App spricht, das Kind tippt (bitte den Ton anmachen). 🎤 <b>Sprechen</b>: die App spricht und das Kind antwortet auch mit 🎤; 💬 Erzählen ist das freie Gespräch. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen. Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). 🔊 liest die Spiele vor. Admin und Abmelden: ⚙︎ lange drücken.</p>
+    <p class="muted" style="max-width:520px;text-align:center">Für Eltern: Oben wählt ihr, wie gespielt wird. 🔇 <b>Leise</b>: ganz ohne Ton und ohne Mikrofon (zum Beispiel unterwegs). 🎧 <b>Nur hören</b>: die App spricht, das Kind tippt (bitte den Ton anmachen). 🎤 <b>Sprechen</b>: die App spricht und das Kind antwortet auch mit 🎤; 💬 Erzählen ist das freie Gespräch. Beim ersten „🎤 Sag es!“ fragt das Tablet nach dem Mikrofon: bitte „Erlauben“ tippen. Jedes Spiel erklärt beim ersten Mal, was zu tun ist (❓ wiederholt die Erklärung, 🔁 die Frage). 🔊 liest die Spiele vor. Admin und Abmelden: ⚙︎ lange drücken.</p>
     <!-- Parent menu: opens only on a long press so the child does not log out by accident. -->
     <button id="gear" class="gear" aria-label="Einstellungen (lange drücken)">⚙︎</button>
     <div id="parentMenu" class="card" hidden>
