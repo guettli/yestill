@@ -15,7 +15,7 @@
 <body>
 <main class="talk-page">
   <div class="topbar">
-    <span class="row"><span class="muted" id="who"></span><button id="bye" class="bye" hidden>👋 Tschüss</button></span>
+    <span class="row"><a href="/games.html"><button aria-label="Zur Startseite">🏠</button></a><span class="muted" id="who"></span><button id="bye" class="bye" hidden>👋 Tschüss</button></span>
     <!-- Parent menu: opens only on a long press so the child does not log out by accident. -->
     <button id="gear" class="gear" aria-label="Einstellungen (lange drücken)">⚙︎</button>
   </div>
@@ -429,12 +429,6 @@ function showTopics(show) {
       };
       box.appendChild(b);
     }
-    // The games live on their own page.
-    const g = document.createElement("a");
-    g.href = "/games.html";
-    g.className = "topic";
-    g.innerHTML = `<span class="topic-emoji">🎲</span><span class="topic-label">Spiele</span>`;
-    box.appendChild(g);
   }
   box.hidden = !show || !topics.length;
 }

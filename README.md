@@ -10,7 +10,20 @@ durch einen Admin (die Eltern).
 Live: <https://yestill.relaxandplay.de/> (Deployment über
 [guettli/gitops](https://github.com/guettli/gitops), `k8s/plain/vps/yestill`).
 
-## Was das Kind erlebt
+## Die Startseite
+
+Nach der Anmeldung kommt die Spielauswahl. Oben wählt man mit drei Tabs, wie gespielt wird
+(die App merkt sich den Tab):
+
+- **🔇 Leise:** Spiele ganz ohne Ton und ohne Mikrofon (unterwegs, im Wartezimmer).
+- **🎧 Nur hören:** Die App spricht, das Kind tippt. Kein Mikrofon, keine Sprechspiele.
+- **🎤 Sprechen:** 💬 Erzählen (das Gespräch mit der KI, siehe unten), 🎲 Alles gemischt, die
+  Sprechspiele (Was ist das?, Nachsprechen) und alle anderen Spiele, jetzt auch mit „🎤 Sag es!“.
+
+Admin und Abmelden stehen im Elternmenü (⚙︎ lange drücken), damit sich das Kind nicht abmeldet.
+🏠 führt immer hierher zurück.
+
+## 💬 Erzählen: das Gespräch
 
 - **Großer Sprechknopf.** Antippen, erzählen. Die Aufnahme endet nach einer Pause (pro Kind
   einstellbar). Wer nichts sagt, wird nicht gedrängt: der Knopf geht einfach wieder zurück.
@@ -19,7 +32,8 @@ Live: <https://yestill.relaxandplay.de/> (Deployment über
   vorgesprochen („Ich hab ein Dall.“ → „Oh, ein Ball!“), Äußerungen werden um ein Wort erweitert.
 - **Bild und Wort:** Zu jeder Antwort ein großes Emoji mit dem geschriebenen Wort (visuelle
   Unterstützung, Ganzwortlesen).
-- **Themenkarten** zum Start (👋 Hallo, ☀️ Heute, 🐶 Tiere, 🍝 Essen, ⚽ Spielen, 🏠 Familie).
+- **👋 Hallo** zum Start: die App begrüßt das Kind (dazu das 📷 Foto von heute, wenn die Eltern
+  eins hochgeladen haben). Oder gleich den Sprechknopf drücken.
 - **Bildauswahl** bei Entweder-oder-Fragen: sagen oder antippen. Ein angetipptes Wort wird
   vorgesprochen.
 - **🔁 Nochmal hören**, ein leiser Ton „du bist dran“, Unterbrechen durch Antippen.
@@ -30,7 +44,7 @@ Live: <https://yestill.relaxandplay.de/> (Deployment über
   der Bildschirm „Heute:“ mit den Bildern des Gesprächs (antippen = Wort hören).
 - **Elternmenü** nur per langem Druck auf ⚙︎ (damit sich das Kind nicht abmeldet).
 
-## Spiele (🎲 auf dem Startbildschirm)
+## Spiele
 
 Kurze Aufgaben mit Bildern zum Antippen oder Sagen („🎤 Sag es!“), in Runden zu acht:
 
@@ -62,8 +76,7 @@ Bericht in einer eigenen Spalte.
 | 🃏 Paare finden | Memory: erst liegen alle Karten kurz offen, dann verdeckt; zwei gleiche finden (beim ersten Mal deckt die App ein Paar selbst auf). 3 Paare (Stufe 2: 4, Stufe 3: 6), drei Spielfelder pro Runde. Fertig wird es immer; die nächste Stufe kommt aber erst, wenn das Kind sich die Karten merkt (weniger Fehlversuche als Paare; sonst geht die Karte zurück) |
 | 🎨 Farben finden | 🔴 und Apfel, Banane, Gurke: was ist rot? (Stufe 2 auch orange und lila) |
 
-Auf der Spielauswahl zeigt jedes Spiel, was es braucht: 🔇 ohne Ton, 🔊 mit Ton, 🎤 mit Ton und
-Sprechen.
+Welche Spiele in welchem Tab stehen, steht oben unter „Die Startseite“.
 
 - **Wiederholung wie bei Anki:** Jede Aufgabe hat pro Kind eine Lernbox. Gelöst → kommt viel
   später wieder (1, 3, 7, 21, 60, 180 Tage). Nicht gelöst → bald wieder. Neue Stufen öffnen
@@ -88,7 +101,7 @@ Sprechen.
 Unter `/admin.html` pro Kind:
 
 - **Heute erlebt:** ein, zwei Sätze über den Tag („Zoo mit Oma“). Hilft der KI zu verstehen, was
-  das Kind meint, und füllt die Karte ☀️ Heute.
+  das Kind meint.
 - **Profil:** Familie, Haustiere, Lieblingsthemen. Macht die Antworten persönlich.
 - **Zielwörter** (z. B. von der Logopädin): Die KI benutzt sie, wenn sie passen, ohne
   Nachsprechen zu verlangen. In „Was ist das?“ und „👂 Zuhören“ kommen sie unter den neuen

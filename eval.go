@@ -179,8 +179,8 @@ var evalCases = []evalCase{
 		{User: "Kicken.", Assistant: "[[⚽|Ball]] Du kickst den Ball. Bumm!"},
 	}, User: "Tor!", Checks: []evalCheck{says("Tor")}},
 	// App flows
-	{Name: "Themenkarte Tiere", User: fmt.Sprintf(localeFor(defaultLang).TopicFormat, "Tiere", "Wähle ein Tier, das das Kind kennt oder mag, und mach das Tiergeräusch."),
-		Checks: []evalCheck{saysAny("Bello", "Hund", "Wau")}},
+	{Name: "Themenkarte Hallo", User: fmt.Sprintf(localeFor(defaultLang).TopicFormat, localeFor(defaultLang).Topics[0].Label, localeFor(defaultLang).Topics[0].Prompt),
+		Checks: []evalCheck{says("Till")}},
 	{Name: "Angetippt", History: []chatTurn{{User: "Hund.", Assistant: "[[🐶|Hund]] Ein Hund! Ist Bello groß oder klein? [[wahl:🐘|groß;🐭|klein]]"}},
 		User: fmt.Sprintf(localeFor(defaultLang).TapFormat, "klein"), Checks: []evalCheck{says("klein"), noChoices}},
 	{Name: "Nach Nachfrage", History: []chatTurn{{User: "Ich will dafe.", Assistant: "[[🧃|Saft]] Saft oder Waffel? [[wahl:🧃|Saft;🧇|Waffel]]"}}, // the real history has no [[unklar]] (markers are stripped)

@@ -54,7 +54,7 @@ async function route() {
   try {
     const me = await api("/api/me");
     $("loading").hidden = true;
-    if (me.approved) { location.href = "/talk.html"; return; }
+    if (me.approved) { location.href = "/games.html"; return; } // the games are the start page
     document.querySelectorAll(".uname").forEach((el) => el.textContent = me.name);
     $("pending").hidden = false;
   } catch {
