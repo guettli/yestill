@@ -322,12 +322,16 @@ func TestClockQuartersInSouthernWords(t *testing.T) {
 
 // What children say instead of the preposition in "Wo ist …?".
 func TestWhereAnswersInChildWords(t *testing.T) {
-	pools := [][]string{{"in", "auf", "neben", "unter"}, {"auf", "unter", "neben", "hinter"}, {"vor", "hinter", "neben", "auf"}} // as in games.go
+	var pools [][]string
+	for _, p := range wherePools {
+		pools = append(pools, p)
+	}
 	for _, c := range []struct{ heard, want string }{
 		{"Die Katze ist drin.", "in"}, {"im Karton", "in"}, {"drauf", "auf"}, {"Da drunter!", "unter"},
 		{"unterm Stuhl", "unter"}, {"daneben", "neben"}, {"hinten", "hinter"}, {"hinterm Baum", "hinter"},
 		{"davor", "vor"}, {"vorm Baum", "vor"}, {"unter dem Stuhl", "unter"},
 		{"Der Hund ist unten neben dem Stuhl.", "neben"}, {"Nein!", ""}, {"Rein!", ""},
+		{"hinterm Stuhl", "hinter"}, {"auf dem Baum", "auf"}, {"unter der Kiste", "unter"},
 	} {
 		for _, pool := range pools {
 			if !contains(pool, c.want) && c.want != "" {
@@ -346,11 +350,23 @@ func TestWhereAnswersInChildWords(t *testing.T) {
 	if !ok || len(task.Choices[0].Alt) == 0 {
 		t.Fatalf("scene choices without child words: %+v", task.Choices)
 	}
-	// Four scenes, also for a new task (the others start with two pictures).
-	for _, key := range []string{"wo:1:in:Katze", "wo:2:unter:Hund", "wo:3:hinter:Ente"} {
-		task, _ := buildTask(key, time.Now())
-		if n := len(fewerChoices(task.Choices, task.answer, max(2, task.minChoices))); n != 4 {
-			t.Errorf("%s: %d choices, want 4", key, n)
+	// Four different scenes with the same reference object, also for a new task.
+	wo := skillByID("wo")
+	for level := 1; level <= wo.Levels; level++ {
+		for _, it := range wo.items(level) {
+			key := cardKey("wo", level, it)
+			task, _ := buildTask(key, time.Now())
+			cs := fewerChoices(task.Choices, task.answer, max(2, task.minChoices))
+			ids := map[string]bool{}
+			for _, c := range cs {
+				ids[c.ID] = true
+				if c.Scene == nil || c.Scene.Rel != c.ID || c.Scene.Ref != cs[0].Scene.Ref || !contains(wherePools[whereRef(task.answer).Word], c.ID) {
+					t.Errorf("%s: scene %+v", key, c.Scene)
+				}
+			}
+			if len(cs) != 4 || len(ids) != 4 || !ids[task.answer] {
+				t.Errorf("%s: choices %+v, answer %q", key, cs, task.answer)
+			}
 		}
 	}
 }
