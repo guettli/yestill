@@ -134,11 +134,12 @@ func TestGameRoundOverHTTP(t *testing.T) {
 	if first["audio"] == "" || task["prompt"] == "" {
 		t.Fatalf("task: %+v", first)
 	}
-	// A new task starts with two pictures (except repeating: one parent button; odd one out: four).
+	// A new task starts with two pictures (except repeating: one parent button; odd one out and
+	// "Wo ist …?": four).
 	want := 2
 	if task["parentConfirm"] == true {
 		want = 1
-	} else if strings.HasPrefix(task["key"].(string), "zusammen:2:") {
+	} else if k := task["key"].(string); strings.HasPrefix(k, "zusammen:2:") || strings.HasPrefix(k, "wo:") {
 		want = 4
 	}
 	if n := len(task["choices"].([]any)); n != want {
