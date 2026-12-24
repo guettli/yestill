@@ -28,15 +28,18 @@ func dots(n int) string { return strings.Repeat("●", n) }
 type opposite struct {
 	A, AWord, AEmoji string // "Der Elefant", "groß", "🐘"
 	B, BWord, BEmoji string // "Die Maus", "klein", "🐭"
+	// Wrong: two more answers (words of other pairs) that fit neither subject, so the pair
+	// stays the only sensible answer: not "Die Schnecke ist klein", not "In der Nacht ist es kalt".
+	Wrong [2]string
 }
 
 var opposites = []opposite{
-	{"Der Elefant", "groß", "🐘", "Die Maus", "klein", "🐭"},
-	{"Das Feuer", "heiß", "🔥", "Das Eis", "kalt", "🧊"},
-	{"Der Hase", "schnell", "🐇", "Die Schnecke", "langsam", "🐌"},
-	{"Tim", "fröhlich", "😄", "Lea", "traurig", "😭"},
-	{"Am Tag", "hell", "☀️", "In der Nacht", "dunkel", "🌙"},
-	{"Das rote Buch", "offen", "📖", "Das grüne Buch", "zu", "📗"},
+	{"Der Elefant", "groß", "🐘", "Die Maus", "klein", "🐭", [2]string{"offen", "heiß"}},
+	{"Das Feuer", "heiß", "🔥", "Das Eis", "kalt", "🧊", [2]string{"traurig", "offen"}},
+	{"Der Hase", "schnell", "🐇", "Die Schnecke", "langsam", "🐌", [2]string{"offen", "heiß"}},
+	{"Tim", "fröhlich", "😄", "Lea", "traurig", "😭", [2]string{"offen", "heiß"}},
+	{"Am Tag", "hell", "☀️", "In der Nacht", "dunkel", "🌙", [2]string{"traurig", "schnell"}},
+	{"Das rote Buch", "offen", "📖", "Das grüne Buch", "zu", "📗", [2]string{"traurig", "schnell"}},
 }
 
 func oppositeSentence(subject, word string) string {
@@ -67,21 +70,21 @@ type story struct {
 
 var stories = []story{
 	{"ball", "Tim hat einen roten Ball. Er spielt im Garten.", "👦⚽🌳", "Welche Farbe hat der Ball?", "rot",
-		map[string]string{"rot": "🔴", "blau": "🔵", "gelb": "🟡"}, "Der Ball ist rot."},
+		map[string]string{"rot": "🔴", "blau": "🔵", "gelb": "🟡", "grün": "🟢"}, "Der Ball ist rot."},
 	{"katze", "Die Katze ist müde. Sie liegt auf dem Sofa.", "🐱🛋️", "Was macht die Katze?", "schläft",
-		map[string]string{"schläft": "😴", "frisst": "🍖", "spielt": "🧶"}, "Die Katze schläft."},
+		map[string]string{"schläft": "😴", "frisst": "🍖", "spielt": "🧶", "badet": "🛁"}, "Die Katze schläft."},
 	{"oma", "Lea besucht Oma. Oma backt einen Kuchen.", "👧👵", "Was backt Oma?", "Kuchen",
-		map[string]string{"Kuchen": "🍰", "Pizza": "🍕", "Brot": "🍞"}, "Oma backt einen Kuchen."},
+		map[string]string{"Kuchen": "🍰", "Pizza": "🍕", "Brot": "🍞", "Suppe": "🍲"}, "Oma backt einen Kuchen."},
 	{"regen", "Es regnet. Max nimmt einen Schirm.", "🌧️👦", "Was nimmt Max?", "Schirm",
-		map[string]string{"Schirm": "☂️", "Ball": "⚽", "Buch": "📖"}, "Max nimmt einen Schirm."},
+		map[string]string{"Schirm": "☂️", "Ball": "⚽", "Buch": "📖", "Löffel": "🥄"}, "Max nimmt einen Schirm."},
 	{"hund", "Der Hund ist hungrig. Er bekommt einen Knochen.", "🐶😋", "Was bekommt der Hund?", "Knochen",
-		map[string]string{"Knochen": "🦴", "Eis": "🍦", "Apfel": "🍎"}, "Der Hund bekommt einen Knochen."},
+		map[string]string{"Knochen": "🦴", "Eis": "🍦", "Apfel": "🍎", "Schuh": "👟"}, "Der Hund bekommt einen Knochen."},
 	{"bus", "Mama und Lea fahren in die Stadt. Sie fahren mit dem Bus.", "👩👧🏙️", "Womit fahren Mama und Lea?", "Bus",
-		map[string]string{"Bus": "🚌", "Fahrrad": "🚲", "Zug": "🚆"}, "Mama und Lea fahren mit dem Bus."},
+		map[string]string{"Bus": "🚌", "Fahrrad": "🚲", "Zug": "🚆", "Auto": "🚗"}, "Mama und Lea fahren mit dem Bus."},
 	{"eis", "Es ist heiß. Lena isst ein Eis.", "☀️👧", "Was isst Lena?", "Eis",
-		map[string]string{"Eis": "🍦", "Suppe": "🍲", "Banane": "🍌"}, "Lena isst ein Eis."},
+		map[string]string{"Eis": "🍦", "Suppe": "🍲", "Banane": "🍌", "Brot": "🍞"}, "Lena isst ein Eis."},
 	{"vogel", "Ein Vogel singt ein Lied. Er sitzt auf dem Baum.", "🐦🎵", "Wo sitzt der Vogel?", "Baum",
-		map[string]string{"Baum": "🌳", "Auto": "🚗", "Haus": "🏠"}, "Der Vogel sitzt auf dem Baum."},
+		map[string]string{"Baum": "🌳", "Auto": "🚗", "Haus": "🏠", "Stuhl": "🪑"}, "Der Vogel sitzt auf dem Baum."},
 }
 
 func init() {
@@ -112,11 +115,10 @@ func init() {
 						thing = t
 					}
 				}
-				// Distractors ordered by distance: with only two choices (new tasks) the far one stays,
-				// which is the easier comparison.
+				// Four numbers near the right one (1 gets 2, 3, 4).
 				cs := []gameChoice{{ID: numberWords[n], Label: fmt.Sprintf("%d", n), Emoji: dots(n)}}
-				for _, d := range []int{n + 2, n - 2, n + 1, n - 1} {
-					if d >= 1 && d <= 9 && len(cs) < 3 {
+				for _, d := range []int{n + 2, n - 2, n + 1, n - 1, n + 3, n - 3} {
+					if d >= 1 && d <= 9 && len(cs) < 4 {
 						cs = append(cs, gameChoice{ID: numberWords[d], Label: fmt.Sprintf("%d", d), Emoji: dots(d)})
 					}
 				}
@@ -152,7 +154,8 @@ func init() {
 					given, givenWord, ask, askWord = o.B, o.BWord, o.A, o.AWord
 					big = o.BEmoji + "   " + o.AEmoji
 				}
-				cs := []gameChoice{{ID: askWord, Label: askWord}, {ID: givenWord, Label: givenWord}}
+				cs := []gameChoice{{ID: askWord, Label: askWord}, {ID: givenWord, Label: givenWord},
+					{ID: o.Wrong[0], Label: o.Wrong[0]}, {ID: o.Wrong[1], Label: o.Wrong[1]}}
 				return gameTask{Prompt: oppositeSentence(given, givenWord) + " " + oppositeStart(ask), Big: big,
 					Choices: shuffled(cs), answer: askWord, said: oppositeSentence(ask, askWord)}
 			},

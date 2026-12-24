@@ -40,6 +40,15 @@ func TestEveryTaskIsValid(t *testing.T) {
 					if found != 1 {
 						t.Fatalf("%s/%d/%s: answer %q not among choices %+v", s.ID, level, it, task.answer, task.Choices)
 					}
+					// Tap games offer four answers, never an either-or: two would be guessing. Feelings
+					// leave out look-alikes, which can leave three.
+					want := 4
+					if s.ID == "gefuehle" {
+						want = 3
+					}
+					if !task.Silent && !task.SpeakOnly && !task.ParentConfirm && len(task.Choices) < want {
+						t.Fatalf("%s/%d/%s: only %d choices", s.ID, level, it, len(task.Choices))
+					}
 				}
 			}
 		}
@@ -134,16 +143,9 @@ func TestGameRoundOverHTTP(t *testing.T) {
 	if first["audio"] == "" || task["prompt"] == "" {
 		t.Fatalf("task: %+v", first)
 	}
-	// A new task starts with two pictures (except repeating: one parent button; odd one out and
-	// "Wo ist …?": four).
-	want := 2
-	if task["parentConfirm"] == true {
-		want = 1
-	} else if k := task["key"].(string); strings.HasPrefix(k, "zusammen:2:") || strings.HasPrefix(k, "wo:") {
-		want = 4
-	}
-	if n := len(task["choices"].([]any)); n != want {
-		t.Fatalf("new task should have %d choices, got %d", want, n)
+	// A new task has all its pictures, never just two (except repeating: one parent button).
+	if n := len(task["choices"].([]any)); task["parentConfirm"] == true && n != 1 || task["parentConfirm"] != true && n < 3 {
+		t.Fatalf("new task: %d choices", n)
 	}
 	// A wrong answer shows the right one ("Schau mal: …"), never "falsch", with praise to follow.
 	res := answer(task["key"].(string), "nonsense")
@@ -356,7 +358,7 @@ func TestWhereAnswersInChildWords(t *testing.T) {
 		for _, it := range wo.items(level) {
 			key := cardKey("wo", level, it)
 			task, _ := buildTask(key, time.Now())
-			cs := fewerChoices(task.Choices, task.answer, max(2, task.minChoices))
+			cs := task.Choices
 			ids := map[string]bool{}
 			for _, c := range cs {
 				ids[c.ID] = true
@@ -626,9 +628,6 @@ func TestOddOneOut(t *testing.T) {
 						t.Fatalf("%s: two odd ones: %v", c.ID, task.Choices)
 					}
 				}
-			}
-			if kept := fewerChoices(task.Choices, task.answer, max(2, task.minChoices)); len(kept) != 4 {
-				t.Fatalf("new odd-one-out keeps all pictures: %v", kept)
 			}
 			if task.easyPrompt != c.Not || c.Not == "" {
 				t.Fatalf("easy prompt: %q", task.easyPrompt)
@@ -1142,7 +1141,7 @@ func TestListeningStartsWithTargetWords(t *testing.T) {
 		}
 	}
 	task := skillByID("hoeren").make(1, "Pferd", now)
-	if task.Prompt != "Zeig mir das Pferd." || task.answer != "Pferd" || len(task.Choices) != 3 {
+	if task.Prompt != "Zeig mir das Pferd." || task.answer != "Pferd" || len(task.Choices) != 4 {
 		t.Fatalf("task: %+v", task)
 	}
 	for _, c := range task.Choices {
