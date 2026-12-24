@@ -42,7 +42,11 @@
   .count-item.counted { border-color: var(--accent); }
   .gchoice .e { word-break: break-all; }
   .gchoice .e.dots { font-size: 26px; letter-spacing: 2px; max-width: 110px; line-height: 1.2; }
-  .scene { position: relative; width: 140px; height: 140px; overflow: hidden; }
+  /* "Wo ist …?": four scenes in a 2×2 grid (one row in landscape); fitScenes() sets --s so all
+     four fit without scrolling. 140px is the size before that (and without JavaScript sizing). */
+  .gchoices.scenes { --s: 140px; display: grid; grid-template-columns: repeat(var(--cols, 2), max-content); gap: 12px; }
+  .gchoices.scenes .gchoice { min-width: 0; min-height: 0; padding: 6px; }
+  .scene { position: relative; width: var(--s, 140px); height: var(--s, 140px); overflow: hidden; }
   .scene span { position: absolute; line-height: 1; }
   /* The start page: three tabs, by what the games need. */
   .tabs { display: flex; gap: 8px; width: 100%; max-width: 520px; }
@@ -239,6 +243,23 @@ function clockSVG(h, m) {
   return svg;
 }
 
+// The scenes of "Wo ist …?" as big as the screen allows, all four without scrolling: the space
+// below and above them is measured (the first-time instruction, a long prompt), not guessed.
+function fitScenes() {
+  const box = $("choices");
+  if (!box.classList.contains("scenes") || box.hidden) return;
+  const n = box.children.length, cols = innerWidth > innerHeight && n > 2 ? n : 2, rows = Math.ceil(n / cols);
+  const gap = 12, chrome = 20; // gap between cards; padding + border of one card
+  const main = document.querySelector("main"), cs = getComputedStyle(main);
+  const width = main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const rest = main.getBoundingClientRect().height + parseFloat(getComputedStyle(document.body).marginTop) * 2 - box.offsetHeight;
+  const byW = (width - gap * (cols - 1)) / cols - chrome, byH = (innerHeight - rest - gap * (rows - 1)) / rows - chrome;
+  box.style.setProperty("--cols", cols);
+  box.style.setProperty("--s", Math.floor(Math.max(56, Math.min(byW, byH, 180))) + "px");
+}
+addEventListener("resize", fitScenes);
+if (window.ResizeObserver) new ResizeObserver(() => fitScenes()).observe($("howto"));
+
 // A small scene for "Wo ist …?": the object placed relative to the reference.
 function sceneEl(s) {
   const d = document.createElement("div");
@@ -246,7 +267,7 @@ function sceneEl(s) {
   const ref = document.createElement("span"), obj = document.createElement("span");
   ref.textContent = s.ref; obj.textContent = s.object;
   const pos = {
-    // [x %, y % (center), size px, z-index]; everything stays inside the 140 px card
+    // [x %, y % (center), size px at a 140 px scene, z-index]; everything stays inside the card
     auf:    { ref: [22, 66, 76, 1], obj: [50, 24, 44, 2] },
     unter:  { ref: [18, 38, 80, 1], obj: [50, 84, 36, 2] },
     neben:  { ref: [4, 55, 72, 1], obj: [80, 68, 46, 2] },
@@ -255,7 +276,7 @@ function sceneEl(s) {
     hinter: { ref: [16, 52, 90, 2], obj: [66, 34, 36, 1] },
   }[s.rel];
   for (const [el, [x, y, size, z]] of [[ref, pos.ref], [obj, pos.obj]]) {
-    el.style.left = x + "%"; el.style.top = y + "%"; el.style.fontSize = size + "px"; el.style.zIndex = z;
+    el.style.left = x + "%"; el.style.top = y + "%"; el.style.fontSize = "calc(var(--s, 140px) * " + (size / 140).toFixed(3) + ")"; el.style.zIndex = z;
     el.style.transform = "translate(-" + (el === obj ? 50 : 0) + "%, -50%)";
   }
   d.append(ref, obj);
@@ -355,6 +376,7 @@ async function next(fresh) {
   $("say").hidden = !hasMic() || silent;
   const box = $("choices");
   box.innerHTML = "";
+  box.classList.toggle("scenes", current.choices.some((c) => c.scene));
   box.classList.add("locked", "waiting"); // first listen, then choose
   for (const c of current.choices) {
     const b = document.createElement("button");
@@ -371,6 +393,7 @@ async function next(fresh) {
     b.onclick = () => choose(c.id, b);
     box.appendChild(b);
   }
+  fitScenes();
   if (silent) { // nothing is spoken: tap right away; the first time the answer glows (a demo)
     $("howto").hidden = true; $("explain").hidden = true; $("help").hidden = true;
     $("visual").classList.remove("locked");

@@ -391,19 +391,23 @@ var gameSkills = []*gameSkill{
 			if rel == "in" {
 				sentence = obj.nominative() + " ist in " + ref.dative() + "."
 			}
-			// Distractors use the same reference object: only the relation differs.
-			pool := map[string][]string{
-				"Kiste": {"in", "auf", "neben"},
-				"Stuhl": {"auf", "unter", "neben"},
-				"Baum":  {"vor", "hinter", "neben"},
-			}[ref.Word]
+			// Always four scenes, also for a new task (minChoices): two pictures would be a coin toss.
+			pool := wherePools[ref.Word]
 			var cs []gameChoice
-			for _, r := range append([]string{rel}, pickOthers(pool, rel, 2)...) {
+			for _, r := range append([]string{rel}, pickOthers(pool, rel, 3)...) {
 				cs = append(cs, gameChoice{ID: r, Label: r, Alt: whereAlts[r], Scene: &gameScene{Object: obj.Emoji, Ref: ref.Emoji, Rel: r}})
 			}
-			return gameTask{Prompt: "Zeig mir: " + sentence, Choices: shuffled(dedupeChoices(cs)), answer: rel, said: sentence}
+			return gameTask{Prompt: "Zeig mir: " + sentence, Choices: shuffled(dedupeChoices(cs)), minChoices: 4, answer: rel, said: sentence}
 		},
 	},
+}
+
+// wherePools are the relations drawn with each reference object: the distractors use the same
+// reference object, so only the relation differs.
+var wherePools = map[string][]string{
+	"Kiste": {"in", "auf", "neben", "unter"},
+	"Stuhl": {"auf", "unter", "neben", "hinter"},
+	"Baum":  {"vor", "hinter", "neben", "auf"},
 }
 
 // whereAlts are what children say instead of the preposition: "Die Katze ist drin.", "unterm

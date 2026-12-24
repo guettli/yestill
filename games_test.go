@@ -134,11 +134,12 @@ func TestGameRoundOverHTTP(t *testing.T) {
 	if first["audio"] == "" || task["prompt"] == "" {
 		t.Fatalf("task: %+v", first)
 	}
-	// A new task starts with two pictures (except repeating: one parent button; odd one out: four).
+	// A new task starts with two pictures (except repeating: one parent button; odd one out and
+	// "Wo ist …?": four).
 	want := 2
 	if task["parentConfirm"] == true {
 		want = 1
-	} else if strings.HasPrefix(task["key"].(string), "zusammen:2:") {
+	} else if k := task["key"].(string); strings.HasPrefix(k, "zusammen:2:") || strings.HasPrefix(k, "wo:") {
 		want = 4
 	}
 	if n := len(task["choices"].([]any)); n != want {
@@ -321,12 +322,16 @@ func TestClockQuartersInSouthernWords(t *testing.T) {
 
 // What children say instead of the preposition in "Wo ist …?".
 func TestWhereAnswersInChildWords(t *testing.T) {
-	pools := [][]string{{"in", "auf", "neben"}, {"auf", "unter", "neben"}, {"vor", "hinter", "neben"}} // as in games.go
+	var pools [][]string
+	for _, p := range wherePools {
+		pools = append(pools, p)
+	}
 	for _, c := range []struct{ heard, want string }{
 		{"Die Katze ist drin.", "in"}, {"im Karton", "in"}, {"drauf", "auf"}, {"Da drunter!", "unter"},
 		{"unterm Stuhl", "unter"}, {"daneben", "neben"}, {"hinten", "hinter"}, {"hinterm Baum", "hinter"},
 		{"davor", "vor"}, {"vorm Baum", "vor"}, {"unter dem Stuhl", "unter"},
 		{"Der Hund ist unten neben dem Stuhl.", "neben"}, {"Nein!", ""}, {"Rein!", ""},
+		{"hinterm Stuhl", "hinter"}, {"auf dem Baum", "auf"}, {"unter der Kiste", "unter"},
 	} {
 		for _, pool := range pools {
 			if !contains(pool, c.want) && c.want != "" {
@@ -344,6 +349,25 @@ func TestWhereAnswersInChildWords(t *testing.T) {
 	task, ok := buildTask("wo:1:in:Katze", time.Now())
 	if !ok || len(task.Choices[0].Alt) == 0 {
 		t.Fatalf("scene choices without child words: %+v", task.Choices)
+	}
+	// Four different scenes with the same reference object, also for a new task.
+	wo := skillByID("wo")
+	for level := 1; level <= wo.Levels; level++ {
+		for _, it := range wo.items(level) {
+			key := cardKey("wo", level, it)
+			task, _ := buildTask(key, time.Now())
+			cs := fewerChoices(task.Choices, task.answer, max(2, task.minChoices))
+			ids := map[string]bool{}
+			for _, c := range cs {
+				ids[c.ID] = true
+				if c.Scene == nil || c.Scene.Rel != c.ID || c.Scene.Ref != cs[0].Scene.Ref || !contains(wherePools[whereRef(task.answer).Word], c.ID) {
+					t.Errorf("%s: scene %+v", key, c.Scene)
+				}
+			}
+			if len(cs) != 4 || len(ids) != 4 || !ids[task.answer] {
+				t.Errorf("%s: choices %+v, answer %q", key, cs, task.answer)
+			}
+		}
 	}
 }
 
