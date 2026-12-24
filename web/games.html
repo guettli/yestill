@@ -42,7 +42,12 @@
   .count-item.counted { border-color: var(--accent); }
   .gchoice .e { word-break: break-all; }
   .gchoice .e.dots { font-size: 26px; letter-spacing: 2px; max-width: 110px; line-height: 1.2; }
-  .scene { position: relative; width: 140px; height: 140px; overflow: hidden; }
+  /* "Wo ist …?": four scenes in a 2×2 grid, sized so all four fit on a phone without scrolling. */
+  .gchoices.scenes { display: grid; grid-template-columns: repeat(2, max-content); gap: 12px; }
+  .gchoices.scenes .gchoice { min-width: 0; min-height: 0; padding: 6px; }
+  .scene { --s: max(90px, min(calc((100vw - 32px - 12px) / 2 - 20px), calc((100vh - 400px) / 2 - 32px), 180px));
+    --s: max(90px, min(calc((100vw - 32px - 12px) / 2 - 20px), calc((100dvh - 400px) / 2 - 32px), 180px));
+    position: relative; width: var(--s); height: var(--s); overflow: hidden; }
   .scene span { position: absolute; line-height: 1; }
   /* The start page: three tabs, by what the games need. */
   .tabs { display: flex; gap: 8px; width: 100%; max-width: 520px; }
@@ -246,7 +251,7 @@ function sceneEl(s) {
   const ref = document.createElement("span"), obj = document.createElement("span");
   ref.textContent = s.ref; obj.textContent = s.object;
   const pos = {
-    // [x %, y % (center), size px, z-index]; everything stays inside the 140 px card
+    // [x %, y % (center), size px at a 140 px scene, z-index]; everything stays inside the card
     auf:    { ref: [22, 66, 76, 1], obj: [50, 24, 44, 2] },
     unter:  { ref: [18, 38, 80, 1], obj: [50, 84, 36, 2] },
     neben:  { ref: [4, 55, 72, 1], obj: [80, 68, 46, 2] },
@@ -255,7 +260,7 @@ function sceneEl(s) {
     hinter: { ref: [16, 52, 90, 2], obj: [66, 34, 36, 1] },
   }[s.rel];
   for (const [el, [x, y, size, z]] of [[ref, pos.ref], [obj, pos.obj]]) {
-    el.style.left = x + "%"; el.style.top = y + "%"; el.style.fontSize = size + "px"; el.style.zIndex = z;
+    el.style.left = x + "%"; el.style.top = y + "%"; el.style.fontSize = "calc(var(--s) * " + (size / 140).toFixed(3) + ")"; el.style.zIndex = z;
     el.style.transform = "translate(-" + (el === obj ? 50 : 0) + "%, -50%)";
   }
   d.append(ref, obj);
@@ -355,6 +360,7 @@ async function next(fresh) {
   $("say").hidden = !hasMic() || silent;
   const box = $("choices");
   box.innerHTML = "";
+  box.classList.toggle("scenes", current.choices.some((c) => c.scene));
   box.classList.add("locked", "waiting"); // first listen, then choose
   for (const c of current.choices) {
     const b = document.createElement("button");

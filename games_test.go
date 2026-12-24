@@ -321,7 +321,7 @@ func TestClockQuartersInSouthernWords(t *testing.T) {
 
 // What children say instead of the preposition in "Wo ist …?".
 func TestWhereAnswersInChildWords(t *testing.T) {
-	pools := [][]string{{"in", "auf", "neben"}, {"auf", "unter", "neben"}, {"vor", "hinter", "neben"}} // as in games.go
+	pools := [][]string{{"in", "auf", "neben", "unter"}, {"auf", "unter", "neben", "hinter"}, {"vor", "hinter", "neben", "auf"}} // as in games.go
 	for _, c := range []struct{ heard, want string }{
 		{"Die Katze ist drin.", "in"}, {"im Karton", "in"}, {"drauf", "auf"}, {"Da drunter!", "unter"},
 		{"unterm Stuhl", "unter"}, {"daneben", "neben"}, {"hinten", "hinter"}, {"hinterm Baum", "hinter"},
@@ -344,6 +344,13 @@ func TestWhereAnswersInChildWords(t *testing.T) {
 	task, ok := buildTask("wo:1:in:Katze", time.Now())
 	if !ok || len(task.Choices[0].Alt) == 0 {
 		t.Fatalf("scene choices without child words: %+v", task.Choices)
+	}
+	// Four scenes, also for a new task (the others start with two pictures).
+	for _, key := range []string{"wo:1:in:Katze", "wo:2:unter:Hund", "wo:3:hinter:Ente"} {
+		task, _ := buildTask(key, time.Now())
+		if n := len(fewerChoices(task.Choices, task.answer, max(2, task.minChoices))); n != 4 {
+			t.Errorf("%s: %d choices, want 4", key, n)
+		}
 	}
 }
 
