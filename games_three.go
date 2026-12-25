@@ -100,7 +100,7 @@ func init() {
 					not = append(not, "Angst", "überrascht") // 😨 and 😮 look alike at child size
 				}
 				cs := []gameChoice{{ID: f.Word, Label: f.Word, Emoji: f.Emoji}}
-				for _, o := range pickOthers(pool, f.Word, 2, not...) {
+				for _, o := range pickOthers(pool, f.Word, 3, not...) { // fewer when look-alikes are left out
 					for _, x := range feelings {
 						if x.Word == o {
 							cs = append(cs, gameChoice{ID: x.Word, Label: x.Word, Emoji: x.Emoji})
@@ -139,7 +139,7 @@ func init() {
 					}
 				}
 				cs := []gameChoice{{ID: a.Animal, Label: a.Animal, Emoji: a.Emoji}}
-				for _, o := range pickOthers(pool, a.Animal, 2) {
+				for _, o := range pickOthers(pool, a.Animal, 3) {
 					for _, x := range animalSounds {
 						if x.Animal == o {
 							cs = append(cs, gameChoice{ID: x.Animal, Label: x.Animal, Emoji: x.Emoji})
@@ -201,7 +201,7 @@ func init() {
 					pool = append(pool, o.Word)
 				}
 				cs := []gameChoice{{ID: m.Word, Label: m.Word, Emoji: m.Emoji}}
-				for _, o := range pickOthers(pool, "", 2) {
+				for _, o := range pickOthers(pool, "", 3) {
 					for _, x := range c.Others {
 						if x.Word == o {
 							cs = append(cs, gameChoice{ID: x.Word, Label: x.Word, Emoji: x.Emoji})
@@ -428,6 +428,6 @@ func oddOneOut(c category, word string) gameTask {
 		cs = append(cs, gameChoice{ID: m.Word, Label: m.Word, Emoji: m.Emoji})
 	}
 	the := strings.ToUpper(odd.Article[:1]) + odd.Article[1:] + " " + odd.Word
-	return gameTask{Prompt: "Was passt nicht dazu?", easyPrompt: c.Not, Choices: cs, answer: odd.Word, minChoices: 4,
+	return gameTask{Prompt: "Was passt nicht dazu?", easyPrompt: c.Not, Choices: cs, answer: odd.Word,
 		said: the + " passt nicht. " + c.Rest}
 }

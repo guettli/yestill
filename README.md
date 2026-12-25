@@ -86,7 +86,7 @@ Welche Spiele in welchem Tab stehen, steht oben unter „Die Startseite“.
   es sicher kann. Nach drei Fehlern hintereinander endet die Runde freundlich.
 - **Sprechen zählt doppelt:** Eine richtig gesagte Antwort bekommt „Super gesagt!“. Eine
   unklare oder andere gesagte Antwort wird nicht gewertet („Tipp auf das Bild!“).
-- Neue Aufgaben starten mit zwei Bildern, bekannte mit drei.
+- **Vier Antworten zur Auswahl**, auch bei neuen Aufgaben (zwei wären Raten).
 - **Für Kinder, die nicht lesen:** Geschriebene Antworten (Uhr, Wochentage, Gegenteile) liest die
   App nach der Frage einzeln vor, die Karte leuchtet dabei. In „🎲 Alles gemischt“ kommen Uhr und Wochentage erst, wenn das Kind fünf
   Aufgaben sicher kann. Nach einem Fehler leuchtet die richtige Antwort („Tipp drauf!“), wenn

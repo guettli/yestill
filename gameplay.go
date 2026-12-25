@@ -382,9 +382,6 @@ func (a *app) gameNext(w http.ResponseWriter, r *http.Request, u *user) {
 	if box <= 1 && t.easyPrompt != "" {
 		t.Prompt = t.easyPrompt
 	}
-	if box <= 1 {
-		t.Choices = fewerChoices(t.Choices, t.answer, max(2, t.minChoices)) // new or missed tasks: easier with fewer pictures
-	}
 	if t.help == "" { // the spoken help names the buttons in their order: keep it
 		t.Choices = shuffled(t.Choices)
 	}
@@ -549,26 +546,6 @@ func (a *app) roundWords(r *http.Request, u *user, words []string) []roundWordOu
 		}
 	}
 	return kept
-}
-
-// fewerChoices keeps the right answer and n-1 other choices, in the original order.
-func fewerChoices(cs []gameChoice, answer string, n int) []gameChoice {
-	if len(cs) <= n {
-		return cs
-	}
-	var out []gameChoice
-	others := 0
-	for _, c := range cs {
-		if c.ID == answer {
-			out = append(out, c)
-			continue
-		}
-		if others < n-1 {
-			out = append(out, c)
-			others++
-		}
-	}
-	return out
 }
 
 func (a *app) gameAnswer(w http.ResponseWriter, r *http.Request, u *user) {

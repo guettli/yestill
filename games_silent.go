@@ -76,7 +76,7 @@ func init() {
 				n := nounIn(namingNouns, item)
 				cs := silentChoices(namingNouns, n, level+2) // 3, then 4 pictures
 				return gameTask{Prompt: "Finde das gleiche Bild.", Big: n.Emoji, Silent: true, Choices: cs,
-					minChoices: len(cs), answer: n.Word, said: "Das ist " + n.indefinite() + "."}
+					answer: n.Word, said: "Das ist " + n.indefinite() + "."}
 			},
 		},
 		&gameSkill{
@@ -86,7 +86,7 @@ func init() {
 				n := nounIn(shadowNouns, item)
 				cs := silentChoices(shadowNouns, n, level+2)
 				return gameTask{Prompt: "Wessen Schatten ist das?", Big: n.Emoji, Shadow: true, Silent: true, Choices: cs,
-					minChoices: len(cs), answer: n.Word, said: "Das ist der Schatten " + genitiveOf(n) + "."}
+					answer: n.Word, said: "Das ist der Schatten " + genitiveOf(n) + "."}
 			},
 		},
 		&gameSkill{
@@ -127,7 +127,7 @@ func init() {
 				}
 				the := strings.ToUpper(n.Article[:1]) + n.Article[1:] + " " + n.Word
 				return gameTask{Prompt: "Was ist " + color + "?", Big: colorEmoji(color), Silent: true, Choices: cs,
-					minChoices: len(cs), answer: n.Word, said: the + " ist " + color + "."}
+					answer: n.Word, said: the + " ist " + color + "."}
 			},
 		},
 	)
@@ -184,8 +184,7 @@ func patternTask(level int, item string) gameTask {
 	c := nounIn(patternThings, pickOthers(pool, "", 1)[0])
 	cs := []gameChoice{{ID: next.Word, Label: next.Word, Emoji: next.Emoji}, {ID: other.Word, Label: other.Word, Emoji: other.Emoji},
 		{ID: c.Word, Label: c.Word, Emoji: c.Emoji}}
-	return gameTask{Prompt: "Was kommt als Nächstes?", Row: row, Silent: true, Choices: cs, minChoices: len(cs),
-		answer: next.Word, said: "Als Nächstes kommt " + next.indefinite() + "."}
+	return gameTask{Prompt: "Was kommt als Nächstes?", Row: row, Silent: true, Choices: cs, answer: next.Word, said: "Als Nächstes kommt " + next.indefinite() + "."}
 }
 
 // genitiveOf returns "des Elefanten", "der Giraffe" (for the parents' text only).

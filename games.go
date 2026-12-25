@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 )
@@ -65,8 +66,6 @@ type gameTask struct {
 	Choices  []gameChoice `json:"choices"`
 	answer   string       // id of the right choice
 	said     string       // the right answer as a sentence, for feedback
-	// minChoices is how many pictures a new task keeps (default 2; "what does not fit" keeps all).
-	minChoices int
 	// repeat tasks are answered by saying the sentence (said), checked word by word.
 	repeat bool
 	tries  int // spoken tries so far (repeat tasks)
@@ -234,7 +233,7 @@ var gameSkills = []*gameSkill{
 				}
 				cs := []gameChoice{{ID: n.Word, Label: n.Word, Emoji: n.Emoji}}
 				// No sound-alike next to it (Kuh/Schuh, Maus/Haus): a first hearing, not a hard contrast.
-				for _, o := range pickOthers(pool, n.Word, 2, soundAlikes(n.Word, pool)...) {
+				for _, o := range pickOthers(pool, n.Word, 3, soundAlikes(n.Word, pool)...) {
 					x := nounByWord(o)
 					cs = append(cs, gameChoice{ID: x.Word, Label: x.Word, Emoji: x.Emoji})
 				}
@@ -246,7 +245,7 @@ var gameSkills = []*gameSkill{
 				pool = append(pool, c.Name)
 			}
 			var cs []gameChoice
-			for _, name := range append([]string{item}, pickOthers(pool, item, 2)...) {
+			for _, name := range append([]string{item}, pickOthers(pool, item, 3)...) {
 				for _, c := range colors {
 					if c.Name == name {
 						cs = append(cs, gameChoice{ID: c.Name, Label: c.Name, Emoji: c.Emoji})
@@ -289,7 +288,7 @@ var gameSkills = []*gameSkill{
 				said = "Vor " + item + " kommt " + answer + "."
 			}
 			cs := []gameChoice{{ID: answer, Label: answer}}
-			for _, o := range pickOthers(weekdays, answer, 2, item) { // never the given day itself
+			for _, o := range pickOthers(weekdays, answer, 3, item) { // never the given day itself
 				cs = append(cs, gameChoice{ID: o, Label: o})
 			}
 			return gameTask{Prompt: prompt, Big: "📅", Choices: shuffled(dedupeChoices(cs)), answer: answer, said: said}
@@ -336,27 +335,25 @@ var gameSkills = []*gameSkill{
 			}
 			answer := label(h, minute)
 			cs := []gameChoice{{ID: answer, Label: answer, Alt: alt(h, minute)}}
-			others := []string{}
-			for o := 1; o <= 12; o++ {
-				if o != h {
-					others = append(others, fmt.Sprint(o))
-				}
-			}
-			for _, o := range pickOthers(others, "", 2) {
-				var oh int
-				fmt.Sscan(o, &oh)
-				cs = append(cs, gameChoice{ID: label(oh, minute), Label: label(oh, minute), Alt: alt(oh, minute)})
-			}
 			switch level {
 			case 2:
 				// "halb drei" when the clock shows 2:30 is the classic mistake
-				wrong := "halb " + hourWords[h]
-				if wrong != answer {
-					cs[len(cs)-1] = gameChoice{ID: wrong, Label: wrong}
+				if wrong := "halb " + hourWords[h]; wrong != answer {
+					cs = append(cs, gameChoice{ID: wrong, Label: wrong})
 				}
 			case 3:
 				// also "the other quarter" of the same hour, a typical confusion
-				cs[len(cs)-1] = gameChoice{ID: label(h, 45), Label: label(h, 45), Alt: alt(h, 45)}
+				cs = append(cs, gameChoice{ID: label(h, 45), Label: label(h, 45), Alt: alt(h, 45)})
+			}
+			// Then other hours, up to four, none twice ("halb drei" is also 2:30's own label).
+			for _, o := range rand.Perm(12) {
+				oh := o + 1
+				if len(cs) == 4 {
+					break
+				}
+				if l := label(oh, minute); oh != h && !slices.ContainsFunc(cs, func(c gameChoice) bool { return c.ID == l }) {
+					cs = append(cs, gameChoice{ID: l, Label: l, Alt: alt(oh, minute)})
+				}
 			}
 			return gameTask{Prompt: "Wie spät ist es?", Clock: &gameClock{Hour: h, Minute: minute},
 				Choices: shuffled(dedupeChoices(cs)), answer: answer, said: "Es ist " + answer + "."}
@@ -391,13 +388,13 @@ var gameSkills = []*gameSkill{
 			if rel == "in" {
 				sentence = obj.nominative() + " ist in " + ref.dative() + "."
 			}
-			// Always four scenes, also for a new task (minChoices): two pictures would be a coin toss.
+			// Four scenes: the right one and three other relations with the same reference object.
 			pool := wherePools[ref.Word]
 			var cs []gameChoice
 			for _, r := range append([]string{rel}, pickOthers(pool, rel, 3)...) {
 				cs = append(cs, gameChoice{ID: r, Label: r, Alt: whereAlts[r], Scene: &gameScene{Object: obj.Emoji, Ref: ref.Emoji, Rel: r}})
 			}
-			return gameTask{Prompt: "Zeig mir: " + sentence, Choices: shuffled(dedupeChoices(cs)), minChoices: 4, answer: rel, said: sentence}
+			return gameTask{Prompt: "Zeig mir: " + sentence, Choices: shuffled(dedupeChoices(cs)), answer: rel, said: sentence}
 		},
 	},
 }

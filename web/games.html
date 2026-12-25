@@ -11,20 +11,33 @@
   .dots { display: flex; gap: 8px; }
   .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--border); }
   .dot.done { background: var(--accent); }
-  .prompt { font-size: min(7vw, 2rem); font-weight: 700; text-align: center; max-width: 640px; }
-  .big { font-size: min(24vw, 140px); line-height: 1; }
-  .clock { width: min(60vw, 240px); height: min(60vw, 240px); }
+  .prompt { font-size: calc(min(7vw, 2rem) * (.6 + .4 * var(--k, 1))); font-weight: 700; text-align: center; max-width: 640px; }
+  /* --k (1 down to .4) shrinks the play screen until everything fits without scrolling (fitPlay). */
+  .big { font-size: calc(min(24vw, 140px) * var(--k, 1)); line-height: 1; }
+  .clock { width: calc(min(60vw, 240px) * var(--k, 1)); height: calc(min(60vw, 240px) * var(--k, 1)); }
   /* A long press must not select text or open the iOS magnifier. */
   .gchoice, .say, .help, .topic, #again, .mcard { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .gchoices { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
-  .gchoice { min-width: 130px; min-height: 120px; padding: 10px 16px; border-radius: 22px; border: 4px solid var(--border);
+  .gchoice { min-width: calc(130px * var(--k, 1)); min-height: calc(120px * var(--k, 1)); padding: calc(10px * var(--k, 1)) calc(16px * var(--k, 1)); border-radius: 22px; border: 4px solid var(--border);
     background: var(--card); color: var(--fg); display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 6px; touch-action: manipulation; transition: transform .15s, border-color .2s, opacity .2s; }
   .gchoice:active { transform: scale(.96); }
-  .gchoice .e { font-size: min(18vw, 84px); line-height: 1.05; }
-  .gchoice .l { font-size: 1.5rem; font-weight: 700; }
+  .gchoice .e { font-size: calc(min(18vw, 84px) * var(--k, 1)); line-height: 1.05; }
+  .gchoice .l { font-size: calc(1.5rem * (.4 + .6 * var(--k, 1))); font-weight: 700; }
   .gchoice.right { border-color: var(--accent); box-shadow: 0 0 0 6px rgba(47,158,68,.25); }
   .gchoice.dim { opacity: .45; }
+  /* Four answers: two by two (long ones like "Viertel nach zehn" wrap inside the card). */
+  .gchoices.grid4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 440px; }
+  /* A phone on its side: the question picture on the left, question and answers on the right.
+     Only for tasks with such a picture (.side); not for memory or the pattern row. */
+  @media (orientation: landscape) and (max-height: 500px) {
+    #play.side { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 20px; row-gap: 8px; align-items: center; justify-items: center; }
+    #play.side > * { grid-column: 2; }
+    #play.side > #visual { grid-column: 1; grid-row: 1 / span 8; }
+    #play .howto { font-size: 1rem; padding: 4px 10px; }
+  }
+  @media (orientation: landscape) { .gchoices.grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 720px; } }
+  .gchoices.grid4 .gchoice { min-width: 0; min-height: calc(120px * var(--k, 1)); padding: calc(10px * var(--k, 1)) 8px; text-align: center; }
   .gchoices.parent .gchoice { min-width: 0; min-height: 0; padding: 4px 12px; border-width: 2px; opacity: .6; }
   .gchoices.parent .gchoice .e { font-size: 1.2rem; }
   .gchoices.parent .gchoice .l { font-size: 1rem; font-weight: 400; }
@@ -38,10 +51,10 @@
   .say.listening { background: var(--listen); color: #fff; border-color: var(--listen); animation: pulse 1.2s infinite; }
   .gchoices.locked ~ .say:not(.listening) { opacity: .5; }
   .count-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .count-item { font-size: min(14vw, 64px); background: none; border: 3px solid transparent; border-radius: 16px; padding: 2px 8px; }
+  .count-item { font-size: calc(min(14vw, 64px) * var(--k, 1)); background: none; border: 3px solid transparent; border-radius: 16px; padding: 2px 8px; }
   .count-item.counted { border-color: var(--accent); }
   .gchoice .e { word-break: break-all; }
-  .gchoice .e.dots { font-size: 26px; letter-spacing: 2px; max-width: 110px; line-height: 1.2; }
+  .gchoice .e.dots { font-size: calc(26px * var(--k, 1)); letter-spacing: 2px; max-width: calc(110px * var(--k, 1)); line-height: 1.2; }
   /* "Wo ist …?": four scenes in a 2×2 grid (one row in landscape); fitScenes() sets --s so all
      four fit without scrolling. 140px is the size before that (and without JavaScript sizing). */
   .gchoices.scenes { --s: 140px; display: grid; grid-template-columns: repeat(var(--cols, 2), max-content); gap: 12px; }
@@ -255,10 +268,28 @@ function fitScenes() {
   const rest = main.getBoundingClientRect().height + parseFloat(getComputedStyle(document.body).marginTop) * 2 - box.offsetHeight;
   const byW = (width - gap * (cols - 1)) / cols - chrome, byH = (innerHeight - rest - gap * (rows - 1)) / rows - chrome;
   box.style.setProperty("--cols", cols);
-  box.style.setProperty("--s", Math.floor(Math.max(56, Math.min(byW, byH, 180))) + "px");
+  const k = parseFloat($("play").style.getPropertyValue("--k")) || 1; // fitPlay's last resort
+  box.style.setProperty("--s", Math.floor(Math.max(56, Math.min(byW, byH, 180) * Math.min(1, k + 0.1))) + "px");
 }
-addEventListener("resize", fitScenes);
-if (window.ResizeObserver) new ResizeObserver(() => fitScenes()).observe($("howto"));
+
+// Everything on the play screen without scrolling: the question picture (clock, things to count,
+// big emoji) and the cards shrink step by step (--k) until the page fits the screen. The scenes
+// of "Wo ist …?" are sized by fitScenes first and shrink here only when that is not enough.
+function fitPlay() {
+  const play = $("play");
+  if (play.hidden) return;
+  const de = document.documentElement, over = () => de.scrollHeight > innerHeight + 1 || de.scrollWidth > innerWidth + 1;
+  let k = 1;
+  play.style.setProperty("--k", k);
+  fitScenes();
+  while (over() && k > 0.4) {
+    k = Math.round((k - 0.05) * 100) / 100;
+    play.style.setProperty("--k", k);
+    fitScenes();
+  }
+}
+addEventListener("resize", fitPlay);
+if (window.ResizeObserver) new ResizeObserver(() => fitPlay()).observe($("howto"));
 
 // A small scene for "Wo ist …?": the object placed relative to the reference.
 function sceneEl(s) {
@@ -341,6 +372,7 @@ async function next(fresh) {
   const v = $("visual");
   v.innerHTML = "";
   const silent = !!current.silent;
+  $("play").classList.toggle("side", !silent && !!(current.clock || current.count || current.big));
   $("prompt").hidden = silent; $("again").hidden = silent;
   if (silent && current.memory) v.appendChild(memoryGrid(current.memory));
   else if (silent && current.row) { // a pattern and the empty frame for what comes next
@@ -377,6 +409,7 @@ async function next(fresh) {
   const box = $("choices");
   box.innerHTML = "";
   box.classList.toggle("scenes", current.choices.some((c) => c.scene));
+  box.classList.toggle("grid4", current.choices.length === 4 && !current.choices.some((c) => c.scene) && !current.parentConfirm);
   box.classList.add("locked", "waiting"); // first listen, then choose
   for (const c of current.choices) {
     const b = document.createElement("button");
@@ -393,7 +426,7 @@ async function next(fresh) {
     b.onclick = () => choose(c.id, b);
     box.appendChild(b);
   }
-  fitScenes();
+  fitPlay();
   if (silent) { // nothing is spoken: tap right away; the first time the answer glows (a demo)
     $("howto").hidden = true; $("explain").hidden = true; $("help").hidden = true;
     $("visual").classList.remove("locked");
@@ -615,7 +648,7 @@ async function sayAnswer() {
   if (!res || current.key !== key) { box.classList.remove("locked"); return; }
   if (res.understood === false) {
     $("heard").textContent = res.heard ? "„" + res.heard + "“" : "";
-    if (!current.parentConfirm) showHelp(); // after a try, the written words help (errorless)
+    if (!current.parentConfirm) showHelp(); else fitPlay(); // after a try, the written words help (errorless)
     await play(res.audio);
     box.classList.remove("locked"); // tap instead
     return;
@@ -781,7 +814,7 @@ function showWords(words) {
 
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
 $("say").onclick = sayAnswer;
-function showHelp() { $("choices").hidden = false; $("help").hidden = true; }
+function showHelp() { $("choices").hidden = false; $("help").hidden = true; fitPlay(); }
 // Help says the two words ("Ist das ein Hund oder eine Katze?") and shows them written.
 $("help").onclick = () => { audioCtx(); if (listening) return; showHelp(); play(helpAudio); };
 
