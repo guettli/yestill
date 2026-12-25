@@ -37,9 +37,9 @@ var opposites = []opposite{
 	{"Der Elefant", "groß", "🐘", "Die Maus", "klein", "🐭", [2]string{"offen", "heiß"}},
 	{"Das Feuer", "heiß", "🔥", "Das Eis", "kalt", "🧊", [2]string{"traurig", "offen"}},
 	{"Der Hase", "schnell", "🐇", "Die Schnecke", "langsam", "🐌", [2]string{"offen", "heiß"}},
-	{"Tim", "fröhlich", "😄", "Lea", "traurig", "😭", [2]string{"offen", "heiß"}},
+	{"Tim", "fröhlich", "😄", "Lea", "traurig", "😭", [2]string{"dunkel", "langsam"}},
 	{"Am Tag", "hell", "☀️", "In der Nacht", "dunkel", "🌙", [2]string{"traurig", "schnell"}},
-	{"Das rote Buch", "offen", "📖", "Das grüne Buch", "zu", "📗", [2]string{"traurig", "schnell"}},
+	{"Das rote Buch", "offen", "📖", "Das grüne Buch", "zu", "📗", [2]string{"langsam", "schnell"}},
 }
 
 func oppositeSentence(subject, word string) string {

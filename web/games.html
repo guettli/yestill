@@ -12,13 +12,13 @@
   .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--border); }
   .dot.done { background: var(--accent); }
   .prompt { font-size: calc(min(7vw, 2rem) * (.6 + .4 * var(--k, 1))); font-weight: 700; text-align: center; max-width: 640px; }
-  /* --k (1 down to .5) shrinks the play screen until everything fits without scrolling (fitPlay). */
+  /* --k (1 down to .4) shrinks the play screen until everything fits without scrolling (fitPlay). */
   .big { font-size: calc(min(24vw, 140px) * var(--k, 1)); line-height: 1; }
   .clock { width: calc(min(60vw, 240px) * var(--k, 1)); height: calc(min(60vw, 240px) * var(--k, 1)); }
   /* A long press must not select text or open the iOS magnifier. */
   .gchoice, .say, .help, .topic, #again, .mcard { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .gchoices { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
-  .gchoice { min-width: 130px; min-height: 120px; padding: 10px 16px; border-radius: 22px; border: 4px solid var(--border);
+  .gchoice { min-width: calc(130px * var(--k, 1)); min-height: calc(120px * var(--k, 1)); padding: calc(10px * var(--k, 1)) calc(16px * var(--k, 1)); border-radius: 22px; border: 4px solid var(--border);
     background: var(--card); color: var(--fg); display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 6px; touch-action: manipulation; transition: transform .15s, border-color .2s, opacity .2s; }
   .gchoice:active { transform: scale(.96); }
@@ -28,12 +28,12 @@
   .gchoice.dim { opacity: .45; }
   /* Four answers: two by two (long ones like "Viertel nach zehn" wrap inside the card). */
   .gchoices.grid4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 440px; }
-  /* A phone on its side: the question picture on the left, question and answers on the right. */
+  /* A phone on its side: the question picture on the left, question and answers on the right.
+     Only for tasks with such a picture (.side); not for memory or the pattern row. */
   @media (orientation: landscape) and (max-height: 500px) {
-    #play { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 20px; row-gap: 8px; align-items: center; justify-items: center; }
-    #play > * { grid-column: 2; }
-    #play > #visual { grid-column: 1; grid-row: 1 / span 8; }
-    #play > #visual:empty { display: none; }
+    #play.side { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 20px; row-gap: 8px; align-items: center; justify-items: center; }
+    #play.side > * { grid-column: 2; }
+    #play.side > #visual { grid-column: 1; grid-row: 1 / span 8; }
     #play .howto { font-size: 1rem; padding: 4px 10px; }
   }
   @media (orientation: landscape) { .gchoices.grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 720px; } }
@@ -278,7 +278,7 @@ function fitScenes() {
 function fitPlay() {
   const play = $("play");
   if (play.hidden) return;
-  const over = () => document.documentElement.scrollHeight > innerHeight + 1;
+  const de = document.documentElement, over = () => de.scrollHeight > innerHeight + 1 || de.scrollWidth > innerWidth + 1;
   let k = 1;
   play.style.setProperty("--k", k);
   fitScenes();
@@ -372,6 +372,7 @@ async function next(fresh) {
   const v = $("visual");
   v.innerHTML = "";
   const silent = !!current.silent;
+  $("play").classList.toggle("side", !silent && !!(current.clock || current.count || current.big));
   $("prompt").hidden = silent; $("again").hidden = silent;
   if (silent && current.memory) v.appendChild(memoryGrid(current.memory));
   else if (silent && current.row) { // a pattern and the empty frame for what comes next
@@ -647,7 +648,7 @@ async function sayAnswer() {
   if (!res || current.key !== key) { box.classList.remove("locked"); return; }
   if (res.understood === false) {
     $("heard").textContent = res.heard ? "„" + res.heard + "“" : "";
-    if (!current.parentConfirm) showHelp(); // after a try, the written words help (errorless)
+    if (!current.parentConfirm) showHelp(); else fitPlay(); // after a try, the written words help (errorless)
     await play(res.audio);
     box.classList.remove("locked"); // tap instead
     return;
@@ -813,7 +814,7 @@ function showWords(words) {
 
 // 🔁 repeats the question (for stories only the question, the pictures show the story).
 $("say").onclick = sayAnswer;
-function showHelp() { $("choices").hidden = false; $("help").hidden = true; }
+function showHelp() { $("choices").hidden = false; $("help").hidden = true; fitPlay(); }
 // Help says the two words ("Ist das ein Hund oder eine Katze?") and shows them written.
 $("help").onclick = () => { audioCtx(); if (listening) return; showHelp(); play(helpAudio); };
 
