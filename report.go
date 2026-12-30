@@ -56,7 +56,7 @@ type gameLogLine struct {
 }
 
 func (s *store) gameLogSince(userID int64, since time.Time) ([]gameLogLine, error) {
-	rows, err := s.db.Query(`SELECT ts, key, choice, correct FROM game_log WHERE user_id = ? AND ts >= ? ORDER BY id`,
+	rows, err := s.db.Query(`SELECT ts, key, choice, correct FROM game_log WHERE user_id = ? AND ts >= ? ORDER BY ts, id`,
 		userID, since.UTC().Format(time.RFC3339))
 	if err != nil {
 		return nil, err

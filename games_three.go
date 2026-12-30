@@ -1,7 +1,6 @@
 package main
 
 import (
-	"math/rand/v2"
 	"strings"
 	"time"
 )
@@ -318,7 +317,7 @@ func init() {
 				}
 				other := nounIn(namingNouns, pickOthers(pool, n.Word, 1, soundAlikes(n.Word, pool)...)[0])
 				cs := []gameChoice{{ID: n.Word, Label: n.Word, Alt: namingAlts[n.Word]}, {ID: other.Word, Label: other.Word, Alt: namingAlts[other.Word]}}
-				if rand.IntN(2) == 0 { // the help says the words in the order of the buttons
+				if rnd.IntN(2) == 0 { // the help says the words in the order of the buttons
 					cs[0], cs[1] = cs[1], cs[0]
 				}
 				help := "Ist das " + nounIn(namingNouns, cs[0].ID).indefinite() + " oder " + nounIn(namingNouns, cs[1].ID).indefinite() + "?"
@@ -335,7 +334,7 @@ func init() {
 			}
 			other := pickOthers(pool, an.Sound, 1)[0]
 			cs := []gameChoice{{ID: an.Sound, Label: an.Sound, Alt: soundAlts[an.Sound]}, {ID: other, Label: other, Alt: soundAlts[other]}}
-			if rand.IntN(2) == 0 {
+			if rnd.IntN(2) == 0 {
 				cs[0], cs[1] = cs[1], cs[0]
 			}
 			subject := strings.ToUpper(an.Article[:1]) + an.Article[1:] + " " + an.Animal
@@ -418,7 +417,7 @@ func oddOneOut(c category, word string) gameTask {
 		}
 	}
 	cs := []gameChoice{{ID: odd.Word, Label: odd.Word, Emoji: odd.Emoji}}
-	for _, i := range rand.Perm(len(c.Members))[:3] {
+	for _, i := range rnd.Perm(len(c.Members))[:3] {
 		m := c.Members[i]
 		cs = append(cs, gameChoice{ID: m.Word, Label: m.Word, Emoji: m.Emoji})
 	}

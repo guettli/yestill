@@ -1,11 +1,13 @@
 package main
 
 import (
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -83,7 +85,8 @@ func roundLength(s *gameSkill) int {
 	return gameSessionLength
 }
 
-// buildBank prepares all cards of a skill. now only fixes the week used for weekday tasks.
+// buildBank prepares all cards of a skill. now only fixes the week used for weekday tasks. The
+// randomness is seeded per task (rnd), so the same games always give the same bank.
 func buildBank(s *gameSkill, now time.Time) bankSkill {
 	b := bankSkill{ID: s.ID, Emoji: s.Emoji, Label: s.Label, Levels: s.Levels, Silent: s.Silent, SpeakOnly: s.SpeakOnly,
 		Reading: s.Reading, RoundLength: roundLength(s), Offline: offlineSkill(s), Cards: []bankCard{}}
@@ -93,24 +96,28 @@ func buildBank(s *gameSkill, now time.Time) bankSkill {
 			if s.requires != nil {
 				c.Requires = s.requires(level, item)
 			}
-			// A task whose answer depends on the day gets one variant per weekday.
-			week := make([]gameTask, 7)
+			build := func(variant uint64, day time.Time) bankTask {
+				return newBankTask(finishTask(seeded(c.Key, variant, func() gameTask { return s.make(level, item, day) }), c.Key, s.ID, level))
+			}
+			// A task whose answer depends on the day ("Welcher Tag ist heute?") gets one variant per
+			// weekday, Sunday first. Same seed each day: only the day can change the answer.
+			var week []bankTask
 			byDay := false
-			for d := range week {
-				week[d] = s.make(level, item, now.AddDate(0, 0, d))
-				byDay = byDay || week[d].answer != week[0].answer
+			for d := range 7 {
+				day := now.AddDate(0, 0, d)
+				for int(day.In(appLocation).Weekday()) != d {
+					day = day.AddDate(0, 0, 1)
+				}
+				t := build(0, day)
+				t.Weekday = &d
+				week = append(week, t)
+				byDay = byDay || t.Answer != week[0].Answer
 			}
 			if byDay {
-				for d, t := range week {
-					bt := newBankTask(finishTask(t, c.Key, s.ID, level))
-					wd := int(now.AddDate(0, 0, d).In(appLocation).Weekday())
-					bt.Weekday = &wd
-					c.Variants = append(c.Variants, bt)
-				}
+				c.Variants = week
 			} else {
-				c.Variants = append(c.Variants, newBankTask(finishTask(week[0], c.Key, s.ID, level)))
-				for len(c.Variants) < bankVariants {
-					c.Variants = append(c.Variants, newBankTask(finishTask(s.make(level, item, now), c.Key, s.ID, level)))
+				for v := range uint64(bankVariants) {
+					c.Variants = append(c.Variants, build(v, now))
 				}
 			}
 			b.Cards = append(b.Cards, c)
@@ -126,7 +133,11 @@ func buildBank(s *gameSkill, now time.Time) bankSkill {
 			}
 		}
 	}
-	body, _ := json.Marshal(b.Cards)
+	// The version covers everything the app gets, and the bank format.
+	body, _ := json.Marshal(struct {
+		MinApp int
+		Bank   bankSkill
+	}{contentMinApp, b})
 	sum := sha256.Sum256(body)
 	b.Version = hex.EncodeToString(sum[:6])
 	return b
@@ -140,11 +151,22 @@ func finishTask(t gameTask, key, skill string, level int) gameTask {
 	return t
 }
 
-// banks are built once per server start (all games: a few hundred cards).
+// banks are built once, before the server serves (main): see rnd.
 var banks = sync.OnceValue(func() map[string]bankSkill {
 	out := map[string]bankSkill{}
 	for _, s := range gameSkills {
 		out[s.ID] = buildBank(s, time.Now())
+	}
+	return out
+})
+
+// bankCards are all cards of all banks by key: only these are answered in the app.
+var bankCards = sync.OnceValue(func() map[string]bankCard {
+	out := map[string]bankCard{}
+	for _, b := range banks() {
+		for _, c := range b.Cards {
+			out[c.Key] = c
+		}
 	}
 	return out
 })
@@ -185,7 +207,16 @@ func (a *app) contentBank(w http.ResponseWriter, r *http.Request, u *user) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	writeJSON(w, b)
+	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		writeJSON(w, b)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Add("Vary", "Accept-Encoding")
+	zw := gzip.NewWriter(w)
+	_ = json.NewEncoder(zw).Encode(b)
+	_ = zw.Close()
 }
 
 // cardState is a card's learning state for the app.
@@ -254,13 +285,13 @@ func (a *app) gameEvents(w http.ResponseWriter, r *http.Request, u *user) {
 		ts time.Time
 	}
 	var valid []timed
-	rejected := []string{}
-	for _, e := range req.Events {
+	rejected := []int{} // indexes into events
+	for i, e := range req.Events {
 		ts, err := time.Parse(time.RFC3339, e.TS)
-		_, _, _, keyOK := parseCardKey(e.Key)
-		if err != nil || !keyOK || e.ID == "" || len(e.ID) > 64 || len(e.Choice) > 200 || ts.Before(oldest) ||
-			(e.Outcome != answerRight && e.Outcome != answerWrong && e.Outcome != answerHelped) {
-			rejected = append(rejected, e.ID)
+		card, known := bankCards()[e.Key] // a card removed since: its answer is dropped
+		if err != nil || !known || e.ID == "" || len(e.ID) > 64 || len(e.Choice) > 200 || ts.Before(oldest) ||
+			!validOutcome(skillByID(card.Variants[0].Skill), e.Outcome) {
+			rejected = append(rejected, i)
 			continue
 		}
 		valid = append(valid, timed{e, minTime(ts, now)}) // a clock ahead is not the future
@@ -268,8 +299,8 @@ func (a *app) gameEvents(w http.ResponseWriter, r *http.Request, u *user) {
 	slices.SortStableFunc(valid, func(x, y timed) int { return x.ts.Compare(y.ts) })
 	applied, dups := 0, 0
 	for _, v := range valid {
-		t, _ := buildTask(v.e.Key, v.ts)
-		dup, err := a.db.recordAnswerEvent(u.ID, v.e.ID, t, v.e.Choice, v.e.Outcome, v.e.Reward, v.ts)
+		t := bankCards()[v.e.Key].Variants[0].gameTask
+		dup, err := a.db.recordAnswerEvent(u.ID, v.e.ID, t, loggedChoice(v.e.Choice, "", v.e.Outcome == answerHelped), v.e.Outcome, v.e.Reward, v.ts)
 		if err != nil {
 			httpError(w, "internal error", http.StatusInternalServerError)
 			return
@@ -286,6 +317,18 @@ func (a *app) gameEvents(w http.ResponseWriter, r *http.Request, u *user) {
 		return
 	}
 	writeJSON(w, map[string]any{"applied": applied, "duplicates": dups, "rejected": rejected, "cards": cs})
+}
+
+// validOutcome: "helped" exists only where the server would say so too (a speaking game solved
+// by tapping the help, a silent game's demo or memory with many turns in vain).
+func validOutcome(s *gameSkill, outcome string) bool {
+	switch outcome {
+	case answerRight, answerWrong:
+		return true
+	case answerHelped:
+		return s.SpeakOnly || s.Silent
+	}
+	return false
 }
 
 func minTime(a, b time.Time) time.Time {

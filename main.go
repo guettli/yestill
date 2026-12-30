@@ -145,6 +145,7 @@ func main() {
 	}
 	go a.janitor()
 	go a.summaryLoop()
+	banks() // the games for the app, built before serving (their randomness is seeded, see rnd)
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           a.routes(),

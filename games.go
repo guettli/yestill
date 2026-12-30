@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -169,7 +168,7 @@ var hourWords = []string{"zwölf", "eins", "zwei", "drei", "vier", "fünf", "sec
 // pickOthers returns n distinct entries of pool other than the excluded ones, in random order.
 func pickOthers(pool []string, exclude string, n int, more ...string) []string {
 	var out []string
-	for _, i := range rand.Perm(len(pool)) {
+	for _, i := range rnd.Perm(len(pool)) {
 		if pool[i] != exclude && !contains(more, pool[i]) && !contains(out, pool[i]) {
 			out = append(out, pool[i])
 		}
@@ -181,7 +180,7 @@ func pickOthers(pool []string, exclude string, n int, more ...string) []string {
 }
 
 func shuffled(cs []gameChoice) []gameChoice {
-	rand.Shuffle(len(cs), func(i, j int) { cs[i], cs[j] = cs[j], cs[i] })
+	rnd.Shuffle(len(cs), func(i, j int) { cs[i], cs[j] = cs[j], cs[i] })
 	return cs
 }
 
@@ -346,7 +345,7 @@ var gameSkills = []*gameSkill{
 				cs = append(cs, gameChoice{ID: label(h, 45), Label: label(h, 45), Alt: alt(h, 45)})
 			}
 			// Then other hours, up to four, none twice ("halb drei" is also 2:30's own label).
-			for _, o := range rand.Perm(12) {
+			for _, o := range rnd.Perm(12) {
 				oh := o + 1
 				if len(cs) == 4 {
 					break

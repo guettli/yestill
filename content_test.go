@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,6 +48,36 @@ func choiceIDs(cs []gameChoice) string {
 		out += c.ID + "|"
 	}
 	return out
+}
+
+// The same games give the same banks: a version changes only with a game, not with a restart.
+// Only "Welcher Tag ist heute?" is a weekday task (random pattern lengths are not).
+func TestBanksAreStable(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, appLocation)
+	for _, s := range gameSkills {
+		a, b := buildBank(s, now), buildBank(s, now.AddDate(0, 0, 3))
+		if a.Version != b.Version {
+			t.Errorf("%s: version %s, then %s", s.ID, a.Version, b.Version)
+		}
+		for _, c := range a.Cards {
+			if (c.Variants[0].Weekday != nil) != (c.Key == "wochentage:1:heute") {
+				t.Errorf("%s: weekday variants", c.Key)
+			}
+		}
+	}
+	// The variants differ (distractors, order), and online tasks stay random.
+	b := buildBank(skillByID("hoeren"), now)
+	if fmt.Sprint(b.Cards[0].Variants[0].Choices) == fmt.Sprint(b.Cards[0].Variants[1].Choices) {
+		t.Errorf("variants alike: %v", b.Cards[0].Variants)
+	}
+	seen := map[string]bool{}
+	for range 20 {
+		task, _ := buildTask("hoeren:1:Apfel", now)
+		seen[fmt.Sprint(task.Choices)] = true
+	}
+	if len(seen) < 2 {
+		t.Error("online tasks are not random any more")
+	}
 }
 
 // "Welcher Tag ist heute?" has one variant per weekday, each with its own answer.
@@ -124,6 +155,9 @@ func TestContentAndEventsOverHTTP(t *testing.T) {
 		}
 	}
 	rec := get("/api/content/bank/uhr")
+	if zr := get("/api/content/bank/uhr", "Accept-Encoding", "gzip"); zr.Header().Get("Content-Encoding") != "gzip" || zr.Body.Len() > rec.Body.Len()/4 {
+		t.Fatalf("gzip: %q, %d of %d bytes", zr.Header().Get("Content-Encoding"), zr.Body.Len(), rec.Body.Len())
+	}
 	var bank bankSkill
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &bank) != nil || bank.Version != uhr.Version || len(bank.Cards) == 0 ||
 		bank.Cards[0].Variants[0].Answer == "" || bank.Cards[0].Variants[0].Clock == nil {
@@ -138,7 +172,7 @@ func TestContentAndEventsOverHTTP(t *testing.T) {
 
 	post := func(events ...gameEvent) (out struct {
 		Applied, Duplicates int
-		Rejected            []string
+		Rejected            []int
 		Cards               []cardState
 	}) {
 		body, _ := json.Marshal(map[string]any{"events": events})
@@ -158,9 +192,14 @@ func TestContentAndEventsOverHTTP(t *testing.T) {
 		{ID: "bad", Key: "nope:1:x", Choice: "x", Outcome: answerRight, TS: at(-time.Hour)},
 		{ID: "old", Key: "uhr:1:4", Choice: "vier Uhr", Outcome: answerRight, TS: at(-maxEventAge - time.Hour)},
 		{ID: "odd", Key: "uhr:1:4", Choice: "vier Uhr", Outcome: "maybe", TS: at(-time.Hour)},
+		// keys of no card (also ones that crashed buildTask) and "helped" where it does not exist
+		{ID: "k1", Key: "uhr:99:zzz", Choice: "x", Outcome: answerRight, TS: at(-time.Hour)},
+		{ID: "k2", Key: "uhr:1:zzz", Choice: "x", Outcome: answerRight, TS: at(-time.Hour)},
+		{ID: "k3", Key: "hoeren:0:", Choice: "x", Outcome: answerRight, TS: at(-time.Hour)},
+		{ID: "h", Key: "uhr:1:4", Choice: "vier Uhr", Outcome: answerHelped, TS: at(-time.Hour)},
 	}
 	res := post(evs...)
-	if res.Applied != 2 || res.Duplicates != 0 || strings.Join(res.Rejected, ",") != "bad,old,odd" {
+	if res.Applied != 2 || res.Duplicates != 0 || fmt.Sprint(res.Rejected) != "[2 3 4 5 6 7 8]" {
 		t.Fatalf("first batch: %+v", res)
 	}
 	var card cardState
@@ -185,10 +224,27 @@ func TestContentAndEventsOverHTTP(t *testing.T) {
 	if res := post(gameEvent{ID: "e3", Key: "uhr:1:5", Choice: "fünf Uhr", Outcome: answerRight, TS: at(48 * time.Hour)}); res.Applied != 1 {
 		t.Fatalf("future event: %+v", res)
 	}
+	// An answer from another device that arrives late counts, but the newer one keeps the box.
+	res = post(gameEvent{ID: "e0", Key: "uhr:1:3", Choice: "vier Uhr", Outcome: answerWrong, TS: at(-3 * time.Hour)})
+	for _, cs := range res.Cards {
+		if cs.Key == "uhr:1:3" && (cs.Box != card.Box || cs.Due != card.Due || cs.Reps != 3 || cs.Lapses != 2) {
+			t.Fatalf("late answer: %+v, before %+v", cs, card)
+		}
+	}
+	// Silent games know "helped" (the demo); the parents see it marked 💡, and a choice cannot
+	// pretend to be said (🎤).
+	if res := post(gameEvent{ID: "s1", Key: "gleich:1:Apfel", Choice: "🎤 Apfel", Outcome: answerHelped, TS: at(-time.Minute)}); res.Applied != 1 {
+		t.Fatalf("silent helped: %+v", res)
+	}
+	var logged string
+	_ = a.db.db.QueryRow(`SELECT choice FROM game_log WHERE user_id = ? AND event_id = 's1'`, kid.ID).Scan(&logged)
+	if logged != "💡 Apfel" {
+		t.Fatalf("logged %q", logged)
+	}
 	// The parents' report shows offline answers like online ones.
 	var n int
 	_ = a.db.db.QueryRow(`SELECT count(*) FROM game_log WHERE user_id = ? AND event_id IS NOT NULL`, kid.ID).Scan(&n)
-	if n != 3 {
+	if n != 5 {
 		t.Fatalf("logged events: %d", n)
 	}
 	if rec := do(t, h, httptest.NewRequest(http.MethodPost, "/api/game/events", strings.NewReader("{")), c); rec.Code != http.StatusBadRequest {
