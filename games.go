@@ -87,9 +87,9 @@ type gameSkill struct {
 	Reading bool
 	// Silent skills need no sound and no microphone: nothing is spoken. Not in mixed rounds.
 	Silent bool
-	// ready, if set, says whether a new item may be offered yet (e.g. only categories the child
-	// already knows).
-	ready func(level int, item string, cards []gameCard) bool
+	// requires, if set, says what a new item needs first (e.g. only categories the child already
+	// knows). Data, not code: the app checks it offline too.
+	requires func(level int, item string) *cardRule
 	// items returns all item ids of a level (stable), make builds the task for one.
 	items func(level int) []string
 	make  func(level int, item string, now time.Time) gameTask
@@ -439,6 +439,25 @@ func whereRef(rel string) noun {
 		return noun{"Baum", "🌳", "der"}
 	}
 	return noun{"Stuhl", "🪑", "der"}
+}
+
+// cardRule: a new item is offered only when one of the child's cards starting with KeyPrefix has
+// reached MinBox.
+type cardRule struct {
+	KeyPrefix string `json:"keyPrefix"`
+	MinBox    int    `json:"minBox"`
+}
+
+func (r *cardRule) met(cards []gameCard) bool {
+	if r == nil {
+		return true
+	}
+	for _, c := range cards {
+		if c.Box >= r.MinBox && strings.HasPrefix(c.Key, r.KeyPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func dedupeChoices(cs []gameChoice) []gameChoice {

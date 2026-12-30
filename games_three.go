@@ -154,17 +154,12 @@ func init() {
 		&gameSkill{
 			ID: "zusammen", Emoji: "🧺", Label: "Was passt?", Levels: 2,
 			// "What does not fit" only for categories the child already knows.
-			ready: func(level int, item string, cards []gameCard) bool {
+			requires: func(level int, item string) *cardRule {
 				if level == 1 {
-					return true
+					return nil
 				}
 				catID, _, _ := strings.Cut(item, ":")
-				for _, c := range cards {
-					if c.Level == 1 && c.Box >= 3 && strings.HasPrefix(c.Key, "zusammen:1:"+catID+":") {
-						return true
-					}
-				}
-				return false
+				return &cardRule{KeyPrefix: "zusammen:1:" + catID + ":", MinBox: 3}
 			},
 			items: func(level int) []string {
 				var out []string
