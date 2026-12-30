@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -177,8 +179,8 @@ func init() {
 					}
 				}
 				var cs []gameChoice
-				for w, e := range s.Choices {
-					cs = append(cs, gameChoice{ID: w, Label: w, Emoji: e})
+				for _, w := range slices.Sorted(maps.Keys(s.Choices)) { // a map's order is random: rnd decides
+					cs = append(cs, gameChoice{ID: w, Label: w, Emoji: s.Choices[w]})
 				}
 				return gameTask{Prompt: s.Text + " " + s.Question, Question: s.Question, Big: s.Pictures,
 					Choices: shuffled(cs), answer: s.Answer, said: s.Said}

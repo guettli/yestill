@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math/rand/v2"
 	"strings"
 	"time"
 )
@@ -119,10 +118,10 @@ func init() {
 						others = append(others, c)
 					}
 				}
-				rand.Shuffle(len(others), func(i, j int) { others[i], others[j] = others[j], others[i] })
+				rnd.Shuffle(len(others), func(i, j int) { others[i], others[j] = others[j], others[i] })
 				cs := []gameChoice{{ID: n.Word, Label: n.Word, Emoji: n.Emoji}}
 				for _, c := range others[:level+1] { // 3, then 4 pictures, each of another color
-					x := colorThings[c][rand.IntN(len(colorThings[c]))]
+					x := colorThings[c][rnd.IntN(len(colorThings[c]))]
 					cs = append(cs, gameChoice{ID: x.Word, Label: x.Word, Emoji: x.Emoji})
 				}
 				the := strings.ToUpper(n.Article[:1]) + n.Article[1:] + " " + n.Word
@@ -162,9 +161,9 @@ func patternTask(level int, item string) gameTask {
 	if level > 1 {
 		unit = []noun{a, a, b}
 	}
-	n := 4 + rand.IntN(2)
+	n := 4 + rnd.IntN(2)
 	if level > 1 {
-		n = 6 + rand.IntN(2) // "A A B A" alone would also fit A B A B
+		n = 6 + rnd.IntN(2) // "A A B A" alone would also fit A B A B
 	}
 	var row []string
 	for i := 0; i < n; i++ {
@@ -227,10 +226,10 @@ func memoryTask(level int, theme string) gameTask {
 	}
 	n := memoryPairs[min(max(level, 1), len(memoryPairs)-1)]
 	var cards []string
-	for _, i := range rand.Perm(len(pics))[:n] {
+	for _, i := range rnd.Perm(len(pics))[:n] {
 		cards = append(cards, pics[i], pics[i])
 	}
-	rand.Shuffle(len(cards), func(i, j int) { cards[i], cards[j] = cards[j], cards[i] })
+	rnd.Shuffle(len(cards), func(i, j int) { cards[i], cards[j] = cards[j], cards[i] })
 	return gameTask{Prompt: "Finde die Paare.", Memory: cards, Silent: true,
 		Choices: []gameChoice{{ID: "done", Label: "Fertig"}}, answer: "done",
 		said: fmt.Sprintf("%d Paare gefunden (%s).", n, theme)}

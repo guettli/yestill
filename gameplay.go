@@ -57,16 +57,65 @@ const (
 // after a miss, answered before it was due) keeps its box so its schedule is not stretched. A
 // helped answer moves a card up to box 2 at most: only saying it moves it further.
 func (s *store) recordAnswer(userID int64, t gameTask, choice, outcome string, reward bool, now time.Time) error {
+	_, err := s.recordAnswerEvent(userID, "", t, choice, outcome, reward, now)
+	return err
+}
+
+// loggedChoice is an answer as the parents see it: 🎤 with what was heard when it was said, 💡
+// when helped. A choice that starts with these marks itself (from the app) loses them.
+func loggedChoice(choice, heard string, helped bool) string {
+	choice = strings.TrimLeft(choice, "🎤💡 ")
+	if heard != "" { // a tap on a device without a microphone is no 🎤 for the parents
+		choice = "🎤 " + choice + " („" + firstRunes(heard, 60) + "“)" // what was heard, for the parents
+	}
+	if helped {
+		choice = "💡 " + choice
+	}
+	return choice
+}
+
+// recordAnswerEvent is recordAnswer for an answer the app recorded (offline) under eventID: an
+// event already recorded is not applied again (dup). An empty eventID is an answer given online.
+func (s *store) recordAnswerEvent(userID int64, eventID string, t gameTask, choice, outcome string, reward bool, now time.Time) (dup bool, err error) {
 	correct := outcome == answerRight
 	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
-	box := 0
-	err = tx.QueryRow(`SELECT box FROM game_cards WHERE user_id = ? AND key = ?`, userID, t.Key).Scan(&box)
+	var ev any
+	if eventID != "" {
+		ev = eventID
+	}
+	res, err := tx.Exec(`INSERT INTO game_log(user_id, ts, key, choice, correct, event_id) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT DO NOTHING`, userID, now.UTC().Format(time.RFC3339), t.Key, choice, outcome != answerWrong, ev)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return true, nil
+	}
+	box, lastTS := 0, ""
+	err = tx.QueryRow(`SELECT box, last_ts FROM game_cards WHERE user_id = ? AND key = ?`, userID, t.Key).Scan(&box, &lastTS)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return false, err
+	}
+	c, l := 0, 0
+	switch outcome {
+	case answerRight:
+		c = 1
+	case answerWrong:
+		l = 1
+	}
+	if last, err := time.Parse(time.RFC3339, lastTS); err == nil && now.Before(last) {
+		// An answer from the app that arrives after a newer one (offline on one device, online on
+		// another): it counts, but the newer answer decides the box.
+		_, err := tx.Exec(`UPDATE game_cards SET reps = reps + 1, lapses = lapses + ?, correct = correct + ? WHERE user_id = ? AND key = ?`,
+			l, c, userID, t.Key)
+		if err != nil {
+			return false, err
+		}
+		return false, tx.Commit()
 	}
 	var due string
 	if outcome == answerHelped && t.Memory != nil {
@@ -81,31 +130,20 @@ func (s *store) recordAnswer(userID int64, t gameTask, choice, outcome string, r
 		due = now.Add(boxIntervals[box]).UTC().Format(time.RFC3339)
 	} else if reward && correct && box > 0 {
 		if err := tx.QueryRow(`SELECT due FROM game_cards WHERE user_id = ? AND key = ?`, userID, t.Key).Scan(&due); err != nil {
-			return err
+			return false, err
 		}
 	} else {
 		box = nextBox(box, correct)
 		due = now.Add(boxIntervals[box]).UTC().Format(time.RFC3339)
-	}
-	c, l := 0, 0
-	switch outcome {
-	case answerRight:
-		c = 1
-	case answerWrong:
-		l = 1
 	}
 	if _, err := tx.Exec(`INSERT INTO game_cards(user_id, key, skill, level, box, due, reps, lapses, correct, last_ts)
 		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
 		ON CONFLICT(user_id, key) DO UPDATE SET box = excluded.box, due = excluded.due, reps = reps + 1,
 			lapses = lapses + excluded.lapses, correct = correct + excluded.correct, last_ts = excluded.last_ts`,
 		userID, t.Key, t.Skill, t.Level, box, due, l, c, now.UTC().Format(time.RFC3339)); err != nil {
-		return err
+		return false, err
 	}
-	if _, err := tx.Exec(`INSERT INTO game_log(user_id, ts, key, choice, correct) VALUES (?, ?, ?, ?, ?)`,
-		userID, now.UTC().Format(time.RFC3339), t.Key, choice, outcome != answerWrong); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return false, tx.Commit()
 }
 
 // ---- choosing the next task
@@ -242,7 +280,7 @@ func chooseNext(sess *gameSession, cards []gameCard, now time.Time, only string,
 		level := unlockedLevel(s, cards)
 		fresh := func(l int, it string) bool {
 			k := cardKey(s.ID, l, it)
-			return !have[k] && !recent(k) && (s.ready == nil || s.ready(l, it, cards))
+			return !have[k] && !recent(k) && (s.requires == nil || s.requires(l, it).met(cards))
 		}
 		// The child's target words first, on any open level.
 		var target []string
@@ -617,13 +655,7 @@ func (a *app) answerTask(w http.ResponseWriter, r *http.Request, u *user, key, c
 	}
 	a.games.mu.Unlock()
 
-	logged := req.Choice
-	if heard != "" { // a tap on a device without a microphone is no 🎤 for the parents
-		logged = "🎤 " + logged + " („" + firstRunes(heard, 60) + "“)" // what was heard, for the parents
-	}
-	if helped {
-		logged = "💡 " + logged
-	}
+	logged := loggedChoice(req.Choice, heard, helped)
 	outcome := answerWrong
 	switch {
 	case helped:

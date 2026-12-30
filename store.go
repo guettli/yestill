@@ -135,6 +135,9 @@ var migrations = []string{
 	);`,
 	// Ids of deleted users are never given out again (in-memory state may still use them).
 	`CREATE TABLE deleted_users (id INTEGER PRIMARY KEY);`,
+	// Answers the app recorded offline carry the app's event id: a resent batch counts once.
+	`ALTER TABLE game_log ADD COLUMN event_id TEXT;
+	 CREATE UNIQUE INDEX game_log_event ON game_log(user_id, event_id) WHERE event_id IS NOT NULL;`,
 }
 
 func migrate(db *sql.DB) error {

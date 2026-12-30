@@ -155,6 +155,22 @@ Browser (MediaRecorder, Pausenerkennung)
        └─ NDJSON-Stream: user, picture, say (Audio), choices, done
 ```
 
+## Spiele in der App (offline)
+
+Die Flutter-App (`app/`, im Aufbau) spielt die Spiele aus Daten: Der Server baut die Aufgaben, die
+App spielt sie, auch ohne Netz. So kommen neue oder geänderte Spiele ohne App-Update an.
+
+```
+GET  /api/content/manifest       Spiele, Version (ändert sich mit dem Inhalt), offline spielbar?
+GET  /api/content/bank/{skill}   alle Karten eines Spiels, je 4 Varianten mit Antwort (ETag)
+GET  /api/game/cards             Lernstand des Kindes (Boxen)
+POST /api/game/events            Antworten aus der App, einmal gezählt (Event-ID), ältere zuerst;
+                                 Antwort: der neue Lernstand
+```
+
+Offline spielbar sind die Tipp-Spiele (Zuhören, Wo ist, Uhr, Zählen …) und die leisen Spiele.
+Sprech-Spiele brauchen vorerst den Server (Spracherkennung).
+
 ## Entwickeln
 
 ```bash

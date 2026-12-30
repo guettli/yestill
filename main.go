@@ -145,6 +145,7 @@ func main() {
 	}
 	go a.janitor()
 	go a.summaryLoop()
+	banks() // the games for the app, built before serving (their randomness is seeded, see rnd)
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           a.routes(),
@@ -204,6 +205,10 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /api/game/spoken", a.requireApproved(a.gameSpoken))
 	mux.HandleFunc("GET /api/game/cues", a.requireApproved(a.gameCues))
 	mux.HandleFunc("GET /api/game/picker-cues", a.requireApproved(a.gamePickerCues))
+	mux.HandleFunc("GET /api/game/cards", a.requireApproved(a.gameCardsList))
+	mux.HandleFunc("POST /api/game/events", a.requireApproved(a.gameEvents))
+	mux.HandleFunc("GET /api/content/manifest", a.requireApproved(a.contentManifest))
+	mux.HandleFunc("GET /api/content/bank/{skill}", a.requireApproved(a.contentBank))
 	mux.HandleFunc("GET /api/admin/users/{id}/games", a.requireAdmin(a.adminGameProgress))
 	mux.HandleFunc("POST /api/admin/selftest", a.requireAdmin(a.adminSelftest))
 	mux.HandleFunc("POST /api/feedback", a.requireLogin(a.postFeedback))
